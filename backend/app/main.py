@@ -315,4 +315,11 @@ if FRONTEND_DIR.exists():
 
     @app.get("/{full_path:path}")
     def spa_fallback(full_path: str):
+        # Real files at the build root (favicon.svg, anything from
+        # frontend/public/) are served as themselves; every other path gets
+        # index.html for client-side routing. resolve() + the parent check
+        # keeps "../" requests from reaching outside dist/.
+        candidate = (FRONTEND_DIR / full_path).resolve()
+        if full_path and candidate.is_file() and FRONTEND_DIR.resolve() in candidate.parents:
+            return FileResponse(candidate)
         return FileResponse(FRONTEND_DIR / "index.html")
