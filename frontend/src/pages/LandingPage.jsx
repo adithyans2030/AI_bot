@@ -102,16 +102,11 @@ export default function LandingPage() {
       {/* NAV */}
       <nav aria-label="Main navigation">
         <div className="container nav-inner">
-          <a href="#" className="nav-logo" aria-label="MimeBot home">
-            <span className="nav-logo-mark" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 18v3" />
-                <path d="M8 21h8" />
-                <rect x="6" y="3" width="12" height="12" rx="6" />
-                <path d="M9 8a3 3 0 0 1 3-3" />
-              </svg>
-            </span>
-            MimeBot
+          <a href="#" className="nav-logo" aria-label="MimeBot for CHRIST University home">
+            <img className="christ-crest" src="/christ-university-logo.png" alt="" aria-hidden="true" />
+            <span className="christ-wordmark">CHRIST<small>DEEMED TO BE UNIVERSITY</small></span>
+            <span className="nav-brand-divider" aria-hidden="true" />
+            <span className="nav-product-name">MimeBot</span>
           </a>
           <ul className="nav-links" role="list">
             <li><a href="#how-it-works">How it works</a></li>

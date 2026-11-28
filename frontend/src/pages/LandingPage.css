@@ -116,21 +116,26 @@
 .landing-page .nav-logo {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 1.15rem;
+  gap: 12px;
+  font-size: 1rem;
   font-weight: 600;
   color: var(--on-accent);
 }
 
-.landing-page .nav-logo-mark {
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.landing-page .christ-crest {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 50%;
+  background: #fff;
+  border: 1px solid rgba(221,174,104,.7);
   flex-shrink: 0;
-  color: var(--on-accent);
 }
+
+.landing-page .christ-wordmark { display: flex; flex-direction: column; font-size: .92rem; line-height: 1.05; letter-spacing: .04em; }
+.landing-page .christ-wordmark small { margin-top: 4px; font-size: .48rem; letter-spacing: .09em; font-weight: 600; }
+.landing-page .nav-brand-divider { width: 1px; height: 32px; background: rgba(255,255,255,.42); }
+.landing-page .nav-product-name { font-family: "Fraunces", Georgia, serif; font-size: 1.1rem; font-weight: 600; }
 
 .landing-page .nav-links { display: flex; align-items: center; gap: 28px; list-style: none; }
 .landing-page .nav-links a { font-size: 0.9rem; font-weight: 600; color: #edf2f8; transition: color 0.15s; }
@@ -449,7 +454,11 @@
 }
 
 @media (max-width: 360px) {
-  .landing-page .nav-logo { font-size: 1rem; }
+  .landing-page .nav-logo { gap: 8px; }
+  .landing-page .christ-crest { width: 36px; height: 36px; }
+  .landing-page .christ-wordmark { font-size: .75rem; }
+  .landing-page .christ-wordmark small { font-size: .4rem; }
+  .landing-page .nav-product-name { font-size: .95rem; }
   .landing-page .nav-right .btn { font-size: .8rem; }
   .landing-page .hero-headline { font-size: 2.15rem; }
   .landing-page .hero-mock { padding: 14px; }

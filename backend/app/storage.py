@@ -84,3 +84,49 @@ def load_session(session_id: str) -> Dict[str, Any]:
 
 def session_exists(session_id: str) -> bool:
     return session_path(session_id).exists()
+
+
+# --- Course settings (e.g. the course's Google Meet link) ---
+
+def _safe_id(value: str) -> str:
+    """Ids become file names: allow only letters, digits, '-' and '_'."""
+    value = str(value)
+    if not value or not all(ch.isalnum() or ch in "-_" for ch in value):
+        raise ValueError(f"Invalid id: {value!r}")
+    return value
+
+
+def course_settings_path(course_id: str) -> Path:
+    return config.COURSES_DIR / f"{_safe_id(course_id)}.json"
+
+
+def load_course_settings(course_id: str) -> Dict[str, Any]:
+    path = course_settings_path(course_id)
+    return _read_json(path) if path.exists() else {"course_id": str(course_id)}
+
+
+def save_course_settings(course_id: str, settings: Dict[str, Any]) -> None:
+    config.COURSES_DIR.mkdir(parents=True, exist_ok=True)
+    _write_json(course_settings_path(course_id), {**settings, "course_id": str(course_id)})
+
+
+# --- Meetings (Alina's visits to a live class) ---
+
+def meeting_path(meeting_id: str) -> Path:
+    return config.MEETINGS_DIR / f"{_safe_id(meeting_id)}.json"
+
+
+def save_meeting(meeting: Dict[str, Any]) -> None:
+    config.MEETINGS_DIR.mkdir(parents=True, exist_ok=True)
+    _write_json(meeting_path(meeting["id"]), meeting)
+
+
+def load_meeting(meeting_id: str) -> Dict[str, Any]:
+    return _read_json(meeting_path(meeting_id))
+
+
+def meeting_exists(meeting_id: str) -> bool:
+    try:
+        return meeting_path(meeting_id).exists()
+    except ValueError:
+        return False

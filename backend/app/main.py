@@ -11,11 +11,22 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, config, ingestion, lti, session_manager, storage
+from . import auth, config, ingestion, lms_routes, lti, session_manager, storage
 from .auth import User, optional_user, require_teacher
 
-app = FastAPI(title="Doubt-Clearing AI Co-host", version="0.2.0")
+app = FastAPI(title="Doubt-Clearing AI Co-host", version="0.3.0")
 app.include_router(lti.router)
+app.include_router(lms_routes.router)
+
+
+@app.on_event("startup")
+def warm_up_embedding_model():
+    """Load the embedding model in the background as the server starts.
+    Loading it lazily made the first "Start meeting" wait ~40 s while
+    Alina's notes were indexed; now that cost is paid at boot."""
+    import threading
+
+    threading.Thread(target=ingestion.get_embedder, daemon=True).start()
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 

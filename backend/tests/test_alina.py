@@ -1,0 +1,257 @@
+"""Alina end to end, through the HTTP API: the subject page starts the
+meeting, notes come from (fake) Moodle, Alina joins labelled as AI, hears
+the teacher, is held back by students, asks in chat, and leaves.
+
+The meeting bot is the simulated provider and the LLM calls are stubbed;
+retrieval, the AI controller's code checks and the off-topic check are real.
+"""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import alina, auth, config, controller, course_sync, meeting_bot, session_manager, storage
+from app.controller import Decision
+from app.main import app
+from app.moodle import MoodleClient
+
+from tests.fake_moodle import COURSE_ID, FakeMoodle
+
+MEET = "https://meet.google.com/abc-defg-hij"
+TEACHER_SPEECH = (
+    "So search in a binary search tree starts at the root and goes left when the target is smaller "
+    "and right when it is larger. Okay, any doubts so far?"
+)
+ON_TOPIC = "Wait, why does search in a binary search tree only need to look down one side at each node?"
+
+client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def setup(monkeypatch):
+    fake = FakeMoodle()
+    monkeypatch.setattr(MoodleClient, "from_config", classmethod(lambda cls, http=None: fake.client()))
+    monkeypatch.setattr(config, "MEETING_BOT_PROVIDER", "simulated")
+    monkeypatch.setattr(config, "AGENT_RUNNER_ENABLED", False)
+    monkeypatch.setattr(config, "CONTROLLER_MODE", "agent")
+    monkeypatch.setattr(config, "BOT_WEBHOOK_TOKEN", "hook-secret")
+    monkeypatch.setattr(config, "ALINA_NAME", "Alina (AI student)")
+    # Let the controller be consulted straight away in tests.
+    monkeypatch.setattr(config, "MIN_SECONDS_BETWEEN_QUESTIONS", 0)
+    monkeypatch.setattr(config, "CONTROLLER_MIN_SILENCE_SECONDS", 0)
+    monkeypatch.setattr(config, "CONTROLLER_RECONSULT_SECONDS", 0)
+    monkeypatch.setattr(meeting_bot, "_provider", meeting_bot.SimulatedBotProvider())
+    monkeypatch.setattr(controller, "decide", lambda obs: Decision(controller.ASK_QUESTION, "Teacher asked for doubts.", "agent"))
+    monkeypatch.setattr(session_manager.question_gen, "generate_question", lambda *a, **k: ON_TOPIC)
+    yield fake
+    for meeting_id in list(alina.ACTIVE):
+        alina.stop_meeting(meeting_id)
+    # Meeting and session files are removed by each test's _cleanup().
+    for path in [storage.unit_path(course_sync.course_unit_id(COURSE_ID)), storage.course_settings_path(COURSE_ID)]:
+        if path.exists():
+            path.unlink()
+
+
+def _start(meet=MEET, **extra):
+    client.put(f"/lms/courses/{COURSE_ID}/settings", json={"meet_url": meet})
+    resp = client.post(f"/lms/courses/{COURSE_ID}/meetings", json=extra)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _cleanup(meeting):
+    for path in [storage.meeting_path(meeting["id"]), storage.session_path(meeting["session_id"])]:
+        if path.exists():
+            path.unlink()
+
+
+def test_start_meeting_loads_moodle_notes_and_joins_labelled_as_ai(setup):
+    meeting = _start()
+    try:
+        assert meeting["status"] == "in_call"
+        assert meeting["alina_name"] == "Alina (AI student)"
+        assert meeting["notes"]["unit_id"] == "moodle-42" and meeting["notes"]["chunks"] >= 5
+        assert "core_course_get_contents" in setup.calls
+        intro = meeting["simulated_chat"][0]
+        assert "AI" in intro and "not a real student" in intro
+
+        page = client.get(f"/lms/courses/{COURSE_ID}").json()
+        assert page["active_meeting"]["id"] == meeting["id"]
+        assert page["notes"]["chunks"] == meeting["notes"]["chunks"]
+    finally:
+        alina.stop_meeting(meeting["id"])
+        _cleanup(meeting)
+
+
+def test_alina_hears_the_teacher_and_asks_in_the_meeting_chat():
+    meeting = _start()
+    try:
+        assert client.post(f"/lms/meetings/{meeting['id']}/simulate",
+                           json={"speaker": "teacher", "text": TEACHER_SPEECH}).json()["role"] == "teacher"
+        result = alina.step(meeting["id"])
+        assert result["triggered"] is True and result["question"] == ON_TOPIC
+
+        status = client.get(f"/lms/meetings/{meeting['id']}").json()
+        assert status["simulated_chat"][-1] == ON_TOPIC
+        asked = status["questions"][0]
+        assert asked["delivered"] is True and asked["why"] == "Teacher asked for doubts."
+        assert status["last_decision"]["action"] == "ask_question"
+    finally:
+        alina.stop_meeting(meeting["id"])
+        _cleanup(meeting)
+
+
+def test_students_hold_alina_back_and_their_words_are_never_stored():
+    meeting = _start()
+    try:
+        client.post(f"/lms/meetings/{meeting['id']}/simulate", json={"speaker": "teacher", "text": TEACHER_SPEECH})
+        student_words = "I think the tree is like a linked list sometimes"
+        role = client.post(f"/lms/meetings/{meeting['id']}/simulate",
+                           json={"speaker": "student", "text": student_words}).json()["role"]
+        assert role == "student"
+
+        result = alina.step(meeting["id"])
+        assert result["triggered"] is False and result["reason"] == "student_speaking"
+
+        session_file = storage.session_path(meeting["session_id"]).read_text(encoding="utf-8")
+        assert "linked list sometimes" not in session_file
+        assert "binary search tree starts at the root" in session_file  # the teacher's words are kept
+    finally:
+        alina.stop_meeting(meeting["id"])
+        _cleanup(meeting)
+
+
+def test_off_topic_question_never_reaches_the_chat(monkeypatch):
+    monkeypatch.setattr(session_manager.question_gen, "generate_question",
+                        lambda *a, **k: "What were the main causes of the French Revolution?")
+    meeting = _start()
+    try:
+        client.post(f"/lms/meetings/{meeting['id']}/simulate", json={"speaker": "teacher", "text": TEACHER_SPEECH})
+        result = alina.step(meeting["id"])
+        assert result["reason"] == "not_grounded"
+        assert client.get(f"/lms/meetings/{meeting['id']}").json()["simulated_chat"] == [config.ALINA_INTRO_MESSAGE]
+    finally:
+        alina.stop_meeting(meeting["id"])
+        _cleanup(meeting)
+
+
+def test_a_name_without_ai_is_refused(monkeypatch):
+    monkeypatch.setattr(config, "ALINA_NAME", "Alina")
+    client.put(f"/lms/courses/{COURSE_ID}/settings", json={"meet_url": MEET})
+    resp = client.post(f"/lms/courses/{COURSE_ID}/meetings", json={})
+    assert resp.status_code == 400 and "must say she is an AI" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize("url", ["http://meet.google.com/abc", "https://evil.example/meet", "not a link"])
+def test_only_google_meet_links_are_accepted(url):
+    assert client.put(f"/lms/courses/{COURSE_ID}/settings", json={"meet_url": url}).status_code == 400
+    assert client.post(f"/lms/courses/{COURSE_ID}/meetings", json={"meet_url": url}).status_code == 400
+
+
+def test_start_needs_a_meeting_link():
+    resp = client.post(f"/lms/courses/{COURSE_ID}/meetings", json={})
+    assert resp.status_code == 400
+
+
+def test_clicking_start_twice_keeps_one_alina():
+    first = _start()
+    try:
+        second = client.post(f"/lms/courses/{COURSE_ID}/meetings", json={}).json()
+        assert second["id"] == first["id"]
+        assert len(meeting_bot._provider.bots) == 1
+    finally:
+        alina.stop_meeting(first["id"])
+        _cleanup(first)
+
+
+def test_moodle_down_falls_back_to_last_synced_notes(setup):
+    first = _start()
+    alina.stop_meeting(first["id"])
+    _cleanup(first)
+    setup.down = True
+    second = _start()
+    try:
+        assert second["notes"]["unit_id"] == "moodle-42"
+        assert "last synced notes" in second["notes"]["warning"]
+    finally:
+        alina.stop_meeting(second["id"])
+        _cleanup(second)
+
+
+def test_moodle_down_with_no_notes_yet_is_a_clear_error(setup):
+    setup.down = True
+    client.put(f"/lms/courses/{COURSE_ID}/settings", json={"meet_url": MEET})
+    resp = client.post(f"/lms/courses/{COURSE_ID}/meetings", json={})
+    assert resp.status_code == 400 and "Moodle" in resp.json()["detail"]
+
+
+def test_bot_webhook_drives_the_meeting_status():
+    meeting = _start()
+    bot = meeting["bot_id"]
+    try:
+        assert client.post("/bot/webhook?token=wrong", json={}).status_code == 401
+        assert client.post("/bot/webhook", json={}).status_code == 401
+
+        def status(event, code, sub_code=None):
+            return client.post(
+                "/bot/webhook?token=hook-secret",
+                json={"event": event, "data": {"data": {"code": code, "sub_code": sub_code}, "bot": {"id": bot}}},
+            )
+
+        status("bot.in_waiting_room", "in_waiting_room")
+        assert alina.get_meeting(meeting["id"])["status"] == "waiting_room"
+        assert alina.step(meeting["id"]) is None  # not admitted yet: Alina does nothing
+        status("bot.in_call_recording", "in_call_recording")
+        assert alina.get_meeting(meeting["id"])["status"] == "in_call"
+
+        status("bot.call_ended", "call_ended")
+        ended = client.get(f"/lms/meetings/{meeting['id']}").json()
+        assert ended["status"] == "ended" and ended["report"]["session_id"] == meeting["session_id"]
+        assert meeting["id"] not in alina.ACTIVE
+    finally:
+        _cleanup(meeting)
+
+
+def test_fatal_bot_error_is_recorded():
+    meeting = _start()
+    try:
+        client.post(
+            "/bot/webhook?token=hook-secret",
+            json={"event": "bot.fatal", "data": {"data": {"code": "fatal", "sub_code": "google_meet_bot_blocked"},
+                                                 "bot": {"id": meeting["bot_id"]}}},
+        )
+        failed = alina.get_meeting(meeting["id"])
+        assert failed["status"] == "failed" and "google_meet_bot_blocked" in failed["error"]
+    finally:
+        _cleanup(meeting)
+
+
+def test_stop_meeting_makes_alina_leave():
+    meeting = _start()
+    try:
+        stopped = client.post(f"/lms/meetings/{meeting['id']}/stop").json()
+        assert stopped["status"] == "ended"
+        assert meeting_bot._provider.bots[meeting["bot_id"]]["left"] is True
+    finally:
+        _cleanup(meeting)
+
+
+def test_teachers_only_reach_their_own_course_and_meetings(monkeypatch):
+    meeting = _start()
+    try:
+        monkeypatch.setattr(config, "AUTH_REQUIRED", True)
+        monkeypatch.setattr(config, "APP_SECRET", "test-secret-" + "z" * 32)
+
+        def headers(course, sub="t1", staff=True):
+            user = auth.User(sub=sub, name="T", is_staff=staff, course_id=course, course_title="DS")
+            return {"Authorization": f"Bearer {auth.issue_app_token(user)}"}
+
+        assert client.get(f"/lms/courses/{COURSE_ID}").status_code == 401
+        assert client.get(f"/lms/courses/{COURSE_ID}", headers=headers("other-course")).status_code == 404
+        assert client.get(f"/lms/courses/{COURSE_ID}", headers=headers(COURSE_ID, staff=False)).status_code == 403
+        assert client.get(f"/lms/courses/{COURSE_ID}", headers=headers(COURSE_ID)).status_code == 200
+        # The meeting was started with auth off (no owner), so a signed-in teacher can't see it.
+        assert client.get(f"/lms/meetings/{meeting['id']}", headers=headers(COURSE_ID)).status_code == 404
+    finally:
+        alina.stop_meeting(meeting["id"])
+        _cleanup(meeting)

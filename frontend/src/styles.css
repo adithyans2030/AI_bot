@@ -70,6 +70,8 @@
 .app-shell .app-header h1 { color: #fff; }
 .app-shell .app-kicker { font-size: 10px; font-weight: 700; letter-spacing: .14em; color: var(--gold); }
 .app-shell .user-context { color: #e4ebf4; font-size: 13px; }
+.app-shell .app-brand-lockup { display: flex; align-items: center; gap: 14px; }
+.app-shell .app-christ-crest { display: block; width: 48px; height: 48px; object-fit: cover; border-radius: 50%; border: 1px solid rgba(221,174,104,.8); background: #fff; }
 
 .app-shell .ai-badge {
   background: rgba(221,174,104,.12);
@@ -502,6 +504,8 @@
   .app-shell { padding: 0 16px 32px; font-size: 15px; }
   .app-shell .app-header { padding: 16px; margin: 0 -16px 16px; gap: 10px; align-items: flex-start; }
   .app-shell .app-header h1 { font-size: 23px; line-height: 1.2; }
+  .app-shell .app-brand-lockup { gap: 10px; }
+  .app-shell .app-christ-crest { width: 42px; height: 42px; }
   .app-shell .ai-badge { width: auto; font-size: 12px; line-height: 1.4; }
   .app-shell .user-context { width: 100%; }
   .app-shell .status-row { margin-top: 14px; }

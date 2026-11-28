@@ -242,6 +242,56 @@ stated reason said "teacher is mid-sentence". `llama3.1` (8B) took
 setup and use a stronger hosted model (`CONTROLLER_MODEL`) for real classes.
 `CONTROLLER_MODE=rules` restores the original fixed pacing gate.
 
+## Alina: the AI student that joins the class (backend)
+
+Each subject's page in the LMS gets a **Start meeting** action. When the
+teacher clicks it, Alina loads the course notes straight from Moodle and
+joins the Google Meet as **"Alina (AI student)"**:
+
+1. **Notes from Moodle** (`course_sync.py`, `moodle.py`, `documents.py`):
+   the course page is read with Moodle's web services
+   (`core_course_get_contents`). PDFs, PowerPoints (with speaker notes),
+   Word files, Moodle pages, labels and section summaries become the
+   course's retrieval index. Hidden items (e.g. answer keys) are never
+   downloaded; quizzes, forums and images are ignored. Re-syncing an
+   unchanged course downloads nothing. If Moodle is down, the last synced
+   notes are used.
+2. **Joining** (`meeting_bot.py`): Recall.ai's bot joins the Meet under
+   Alina's name and posts an intro saying she's an AI. Her name must
+   contain "AI" or the meeting won't start.
+3. **Listening** (`alina.py`, `POST /bot/webhook`): the host's (teacher's)
+   words go into the transcript. A student speaking or typing only pauses
+   Alina; students' words are never stored.
+4. **Deciding and asking:** a background loop runs the AI controller
+   every `AGENT_TICK_SECONDS`; when it decides to ask, the question goes to
+   the meeting chat (max 500 characters on Meet).
+5. **Leaving:** when the call ends (Recall status webhook) or the teacher
+   clicks stop, Alina leaves, the session ends and the report is kept with
+   the meeting.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /lms/courses/{id}` | Subject page data: synced notes, Meet link, Alina's live meeting |
+| `PUT /lms/courses/{id}/settings` | Save the course's Meet link, class length, teacher display names |
+| `POST /lms/courses/{id}/sync` | Pull notes from Moodle now (`?force=true` to rebuild) |
+| `POST /lms/courses/{id}/meetings` | Start meeting: notes sync + Alina joins |
+| `GET /lms/meetings/{id}` | Status, Alina's last decision, questions asked |
+| `POST /lms/meetings/{id}/stop` | Alina leaves; session ends |
+| `POST /lms/meetings/{id}/simulate` | Dev only: pretend the teacher/a student spoke |
+| `POST /bot/webhook?token=...` | Events from Recall.ai (transcript, participants, status) |
+
+**Develop without a real meeting:** `MEETING_BOT_PROVIDER=simulated`
+(default). Start a meeting, then feed speech with `/simulate`; Alina's
+chat messages appear in the meeting's `simulated_chat`.
+
+**Real Google Meet** needs: a Recall.ai account (`MEETING_BOT_PROVIDER=recall`,
+`RECALL_API_KEY`, `RECALL_REGION`), the server on public HTTPS
+(`TOOL_BASE_URL`), the Recall dashboard's status webhook pointed at
+`/bot/webhook?token=<BOT_WEBHOOK_TOKEN>`, and a Moodle web-services token
+(`MOODLE_WS_TOKEN`). In Meet, an anonymous bot waits in the lobby until
+someone admits it, and meetings restricted to university accounts block it
+unless the Google Workspace admin allows it.
+
 ## Testing
 
 ```bash

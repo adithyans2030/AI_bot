@@ -123,6 +123,8 @@ DATA_DIR = BACKEND_DIR / "data"
 UNITS_DIR = DATA_DIR / "units"
 SESSIONS_DIR = DATA_DIR / "sessions"
 LTI_DIR = DATA_DIR / "lti"
+COURSES_DIR = DATA_DIR / "courses"
+MEETINGS_DIR = DATA_DIR / "meetings"
 
 # --- Authentication (Moodle LTI 1.3) ---
 # Off by default so local development and the test suite work without a
@@ -150,6 +152,46 @@ LTI_TOOL_PRIVATE_KEY_PATH = Path(os.environ.get("LTI_TOOL_PRIVATE_KEY_PATH", str
 APP_SECRET = os.environ.get("APP_SECRET", "")
 # How long a teacher stays signed in after launching from Moodle.
 APP_TOKEN_TTL_SECONDS = int(os.environ.get("APP_TOKEN_TTL_SECONDS", str(8 * 3600)))
+
+# --- Moodle course notes (RAG source) ---
+# Course files are pulled straight from Moodle through its web services
+# (core_course_get_contents + file download). Needs a web-services token
+# for a service user who can see the courses. Site administration >
+# Server > Web services > Manage tokens.
+MOODLE_URL = os.environ.get("MOODLE_URL", LTI_PLATFORM_ISSUER).rstrip("/")
+MOODLE_WS_TOKEN = os.environ.get("MOODLE_WS_TOKEN", "")
+# Files bigger than this are skipped (and listed as skipped).
+MOODLE_MAX_FILE_MB = int(os.environ.get("MOODLE_MAX_FILE_MB", "25"))
+
+# --- Alina, the meeting agent ---
+# Display name in the meeting. Must contain "AI": Alina is always a
+# clearly labelled AI participant, never passed off as a real student.
+ALINA_NAME = os.environ.get("ALINA_NAME", "Alina (AI student)")
+# Posted in the meeting chat as soon as Alina joins.
+ALINA_INTRO_MESSAGE = os.environ.get(
+    "ALINA_INTRO_MESSAGE",
+    "Hi everyone, I'm Alina, an AI assistant (not a real student). I'll ask the odd question "
+    "about today's topic. I don't record attendance or keep what students say.",
+)
+# Which meeting-bot service puts Alina into the call:
+#   "simulated": no real meeting; for development and tests (feed speech
+#                through POST /lms/meetings/{id}/simulate).
+#   "recall":    Recall.ai joins the real Google Meet (needs RECALL_API_KEY).
+MEETING_BOT_PROVIDER = os.environ.get("MEETING_BOT_PROVIDER", "simulated").strip().lower()
+RECALL_API_KEY = os.environ.get("RECALL_API_KEY", "")
+# Recall region your API key belongs to: us-west-2, us-east-1, eu-central-1, ap-northeast-1.
+RECALL_REGION = os.environ.get("RECALL_REGION", "us-west-2")
+# Shared secret in the webhook URL Recall calls (?token=...). Generated
+# under data/lti/ if left empty.
+BOT_WEBHOOK_TOKEN = os.environ.get("BOT_WEBHOOK_TOKEN", "")
+# Only meeting links on these hosts are accepted.
+ALLOWED_MEETING_HOSTS = [
+    h.strip().lower() for h in os.environ.get("ALLOWED_MEETING_HOSTS", "meet.google.com").split(",") if h.strip()
+]
+# How often Alina's agent loop runs during a meeting (seconds).
+AGENT_TICK_SECONDS = float(os.environ.get("AGENT_TICK_SECONDS", "5"))
+# Background loop on by default; tests turn it off and step it by hand.
+AGENT_RUNNER_ENABLED = _env_bool("AGENT_RUNNER_ENABLED", True)
 
 # --- Identity guardrail ---
 # Always use this label for the AI in UI copy, prompts, and logs. Never

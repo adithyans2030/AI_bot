@@ -234,9 +234,12 @@ export default function App() {
     return (
       <div className="app-shell">
         <header className="app-header">
-          <div className="app-title-group">
-            <span className="app-kicker">MIMEBOT</span>
-            <h1>Session workspace</h1>
+          <div className="app-brand-lockup">
+            <img className="app-christ-crest" src="/christ-university-logo.png" alt="CHRIST University crest" />
+            <div className="app-title-group">
+              <span className="app-kicker">CHRIST UNIVERSITY · MIMEBOT</span>
+              <h1>Session workspace</h1>
+            </div>
           </div>
         </header>
         <section className="panel">
@@ -254,9 +257,12 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div className="app-title-group">
-          <span className="app-kicker">MIMEBOT</span>
-          <h1>Session workspace</h1>
+        <div className="app-brand-lockup">
+          <img className="app-christ-crest" src="/christ-university-logo.png" alt="CHRIST University crest" />
+          <div className="app-title-group">
+            <span className="app-kicker">CHRIST UNIVERSITY · MIMEBOT</span>
+            <h1>Session workspace</h1>
+          </div>
         </div>
         <div
           className="ai-badge"
