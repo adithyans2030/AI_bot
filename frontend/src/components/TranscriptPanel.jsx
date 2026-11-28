@@ -297,14 +297,14 @@ export default function TranscriptPanel({ session, entries, onSendChunk }) {
       <h2>Live transcript</h2>
       <div className="row">
         <button onClick={toggleMic} disabled={!session}>
-          {listening ? "⏹ Stop listening" : "🎤 Start listening"}
+          {listening ? "Stop listening" : "Start listening"}
         </button>
         <span className="status-line">{micStatus}</span>
       </div>
 
       <div className="row">
         <button className="secondary" onClick={toggleSlideCapture} disabled={!session}>
-          {sharingSlide ? "⏹ Stop sharing" : "🖥 Share Meet tab (optional)"}
+          {sharingSlide ? "Stop sharing" : "Share Meet tab (optional)"}
         </button>
         <span className="status-line">
           {slideStatus}
@@ -312,7 +312,7 @@ export default function TranscriptPanel({ session, entries, onSendChunk }) {
         </span>
       </div>
       {classSpeaking && (
-        <div className="status-line">🗣 Someone in the class is speaking — questions are on hold.</div>
+        <div className="status-line">Class audio detected. Questions are on hold.</div>
       )}
 
       <span className="eyebrow">Paste-in mode (for testing without a live mic)</span>

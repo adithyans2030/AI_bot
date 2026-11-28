@@ -11,24 +11,25 @@
      in pages/LandingPage.css) — kept as a separate token block, scoped
      here, rather than sharing one globally, so each page still works if
      the other's tokens ever diverge again later. */
-  --bg: #121110;
-  --bg-deep: #000000;
-  --surface: #1a1815;
-  --surface-muted: var(--bg);
-  --border: #2e2b26;
-  --border-strong: #3a3733;
-  --text: #f5f1ea;
-  --text-secondary: #b5afa3;
-  --text-muted: #8c877d;
-  --accent: #e4572e;
-  --accent-hover: #ff7a4d;
+  --bg: #f5f7fa;
+  --bg-deep: #052c6b;
+  --surface: #fff;
+  --surface-muted: #f0f3f7;
+  --border: #dfe6ee;
+  --border-strong: #c9d4e0;
+  --text: #17283e;
+  --text-secondary: #53657a;
+  --text-muted: #718096;
+  --accent: #052c6b;
+  --accent-hover: #000ac6;
+  --gold: #ddae68;
   --warn-bg: var(--bg-deep);
   --warn-border: var(--accent);
   --warn-text: var(--accent-hover);
   --radius: 12px;
   --radius-sm: 8px;
 
-  max-width: 1280px;
+  max-width: 1440px;
   margin: 0 auto;
   padding: 0 24px 48px;
   background: var(--bg);
@@ -42,15 +43,16 @@
 .app-shell * { box-sizing: border-box; }
 
 .app-shell h1, .app-shell h2, .app-shell h3 {
-  font-family: "Fraunces", Georgia, serif;
+  font-family: "Source Sans 3", system-ui, sans-serif;
   font-weight: 600;
   color: var(--text);
 }
 
 .app-shell .app-header {
   padding: 20px 24px;
-  margin: 0 -24px 8px;
-  border-bottom: 1px solid var(--border);
+  margin: 0 -24px 20px;
+  border-bottom: 3px solid var(--gold);
+  background: var(--bg-deep);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -59,18 +61,24 @@
 }
 
 .app-shell .app-header h1 {
-  font-size: 24px;
+  font-size: 27px;
+  letter-spacing: -0.025em;
   margin: 0;
 }
 
+.app-shell .app-title-group { display: flex; flex-direction: column; gap: 1px; }
+.app-shell .app-header h1 { color: #fff; }
+.app-shell .app-kicker { font-size: 10px; font-weight: 700; letter-spacing: .14em; color: var(--gold); }
+.app-shell .user-context { color: #e4ebf4; font-size: 13px; }
+
 .app-shell .ai-badge {
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
+  background: rgba(221,174,104,.12);
+  color: #fff;
+  padding: 7px 12px;
+  border-radius: 999px;
   font-size: 13px;
   font-weight: 600;
-  border: 1px solid var(--warn-border);
+  border: 1px solid rgba(221,174,104,.6);
 }
 
 /* --- Status row (pill) + compact session bar --- */
@@ -113,9 +121,9 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  background: var(--surface);
+  background: var(--bg-deep);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 14px;
   padding: 16px 20px;
   margin: 16px 0 24px;
 }
@@ -128,14 +136,15 @@
 }
 
 .app-shell .session-status-bar .unit-name {
-  font-family: "Fraunces", serif;
+  font-family: "Fraunces", Georgia, serif;
   font-size: 17px;
+  color: #fff;
   font-weight: 600;
 }
 
 .app-shell .session-status-bar .timer {
   font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
+  color: #d2d8d4;
   font-size: 14px;
 }
 
@@ -144,6 +153,9 @@
   align-items: center;
   gap: 14px;
 }
+
+.app-shell .session-status-bar .status-line { color: #d2d8d4; }
+.app-shell .session-status-bar button.secondary { color: #fff; border-color: rgba(255,255,255,.32); }
 
 /* --- Setup row (pre-session) + main grid --- */
 
@@ -176,20 +188,47 @@
   .app-shell .session-grid { grid-template-columns: 1fr; }
 }
 
+@media (max-width: 600px) {
+  .app-shell { padding: 0 16px 32px; font-size: 15px; }
+  .app-shell .app-header { padding: 16px 0; gap: 10px; align-items: flex-start; }
+  .app-shell .app-header h1 { font-size: 21px; line-height: 1.2; }
+  .app-shell .ai-badge { width: 100%; font-size: 12px; line-height: 1.4; }
+  .app-shell .status-row { margin-top: 14px; }
+  .app-shell .setup-row { gap: 14px; margin: 14px 0 18px; }
+  .app-shell .session-grid, .app-shell .col-side { gap: 14px; }
+  .app-shell .panel { padding: 18px; gap: 12px; border-radius: 14px; }
+  .app-shell .panel h2 { font-size: 18px; }
+  .app-shell .panel p.muted { font-size: 14px; line-height: 1.55; }
+  .app-shell .col-transcript .panel { min-height: 0; }
+  .app-shell .transcript-log { min-height: 220px; max-height: 300px; }
+  .app-shell .row { align-items: stretch; gap: 8px; }
+  .app-shell .row > * { min-width: 0; }
+  .app-shell .row > button { white-space: normal; }
+  .app-shell .row textarea { flex-basis: 100%; }
+  .app-shell .session-status-bar { align-items: stretch; padding: 16px; margin: 12px 0 18px; }
+  .app-shell .session-status-bar__meta { justify-content: space-between; align-items: center; gap: 8px; }
+  .app-shell .session-status-bar__actions { align-items: stretch; flex-direction: column; gap: 10px; }
+  .app-shell .session-status-bar__actions button { width: 100%; }
+  .app-shell .report-meta { overflow-wrap: anywhere; padding: 12px; font-size: 14px; }
+  .app-shell .report-body li { overflow-wrap: anywhere; }
+}
+
 /* --- Cards --- */
 
 .app-shell .panel {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 14px;
   padding: 24px;
+  box-shadow: 0 2px 8px rgba(32, 42, 40, .035);
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
 .app-shell .panel h2 {
-  font-size: 19px;
+  font-size: 18px;
+  letter-spacing: -0.01em;
   margin: 0 0 4px 0;
 }
 
@@ -211,7 +250,7 @@
 .app-shell .eyebrow {
   display: block;
   font-size: 12px;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--accent);
   font-weight: 700;
@@ -228,7 +267,7 @@
 .app-shell input[type="text"], .app-shell input[type="number"], .app-shell textarea, .app-shell select {
   min-height: 44px;
   padding: 10px 12px;
-  background: var(--surface);
+  background: #fff;
   border: 1px solid var(--border);
   color: var(--text);
   border-radius: var(--radius-sm);
@@ -261,7 +300,7 @@
   min-height: 44px;
   padding: 0 18px;
   background: var(--accent);
-  color: var(--bg);
+  color: #fff;
   border: none;
   border-radius: var(--radius-sm);
   font-family: inherit;
@@ -447,4 +486,40 @@
 
 @media (prefers-reduced-motion: reduce) {
   .app-shell .pulse-dot, .app-shell .log-entry { animation: none; }
+}
+
+/* Product workspace refinements */
+.app-shell .app-header { align-items: center; }
+.app-shell button.secondary { background: #fff; }
+.app-shell .status-line { overflow-wrap: anywhere; }
+.app-shell .topic-badge { background: #f8f1e4; border-color: #e7d3ad; color: #72501c; }
+.app-shell .question-box { background: #fbf8f1; border-color: #e8ddc8; }
+.app-shell .scroll-box { background: #fbfaf8; }
+.app-shell .session-status-bar .status-line { color: #d2d8d4; }
+.app-shell .session-status-bar button.secondary { color: #fff; border-color: rgba(255,255,255,.32); background: transparent; }
+
+@media (max-width: 600px) {
+  .app-shell { padding: 0 16px 32px; font-size: 15px; }
+  .app-shell .app-header { padding: 16px; margin: 0 -16px 16px; gap: 10px; align-items: flex-start; }
+  .app-shell .app-header h1 { font-size: 23px; line-height: 1.2; }
+  .app-shell .ai-badge { width: auto; font-size: 12px; line-height: 1.4; }
+  .app-shell .user-context { width: 100%; }
+  .app-shell .status-row { margin-top: 14px; }
+  .app-shell .setup-row { gap: 14px; margin: 14px 0 18px; }
+  .app-shell .session-grid, .app-shell .col-side { gap: 14px; }
+  .app-shell .panel { padding: 18px; gap: 12px; border-radius: 14px; }
+  .app-shell .panel h2 { font-size: 18px; }
+  .app-shell .panel p.muted { font-size: 14px; line-height: 1.55; }
+  .app-shell .col-transcript .panel { min-height: 0; }
+  .app-shell .transcript-log { min-height: 220px; max-height: 300px; }
+  .app-shell .row { align-items: stretch; gap: 8px; }
+  .app-shell .row > * { min-width: 0; }
+  .app-shell .row > button { white-space: normal; }
+  .app-shell .row textarea { flex-basis: 100%; }
+  .app-shell .session-status-bar { align-items: stretch; padding: 16px; margin: 12px 0 18px; }
+  .app-shell .session-status-bar__meta { justify-content: space-between; align-items: center; gap: 8px; }
+  .app-shell .session-status-bar__actions { align-items: stretch; flex-direction: column; gap: 10px; }
+  .app-shell .session-status-bar__actions button { width: 100%; }
+  .app-shell .report-meta { overflow-wrap: anywhere; padding: 12px; font-size: 14px; }
+  .app-shell .report-body li { overflow-wrap: anywhere; }
 }

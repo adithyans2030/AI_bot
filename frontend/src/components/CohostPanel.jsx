@@ -48,7 +48,7 @@ export default function CohostPanel({
               : "Listening and waiting for a good moment."}
         </span>
         <button className="secondary" onClick={onTogglePause} disabled={!session}>
-          {paused ? "▶ Resume co-host" : "⏸ Pause co-host"}
+          {paused ? "Resume co-host" : "Pause co-host"}
         </button>
       </div>
 
@@ -62,16 +62,16 @@ export default function CohostPanel({
       <div className="question-block">
         <div className="question-box">{currentQuestion || "No question generated yet."}</div>
         <div className="ai-disclaimer">
-          🤖 AI assistant — not a student{toClass ? " · addressed to the class" : ""}
+          AI assistant · not a student{toClass ? " · addressed to the class" : ""}
         </div>
       </div>
 
       <div className="row">
         <button onClick={handleSpeak} disabled={!currentQuestion}>
-          🔊 Speak
+          Read question aloud
         </button>
         <button className="secondary" onClick={onForceQuestion} disabled={!session}>
-          Force question now (testing)
+          Ask now
         </button>
       </div>
 

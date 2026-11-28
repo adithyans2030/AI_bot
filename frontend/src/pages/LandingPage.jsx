@@ -104,7 +104,7 @@ export default function LandingPage() {
         <div className="container nav-inner">
           <a href="#" className="nav-logo" aria-label="MimeBot home">
             <span className="nav-logo-mark" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#121110" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 18v3" />
                 <path d="M8 21h8" />
                 <rect x="6" y="3" width="12" height="12" rx="6" />
@@ -136,25 +136,17 @@ export default function LandingPage() {
           <div className="hero-copy">
             <div className="hero-eyebrow-pill">
               <span className="dot" aria-hidden="true"></span>
-              v1 prototype &middot; built for NEP audit-hour sessions
+              A transparent AI co-host for college sessions
             </div>
             <h1 id="hero-heading" className="hero-headline">
-              The 30 mandatory hours,<br /><span className="accent">actually used</span>
+              Make every doubt-clearing session <span className="accent">count.</span>
             </h1>
             <p className="hero-sub">
-              MimeBot listens to a doubt-clearing session, works out which unit is being taught, and asks a
-              grounded question the moment the room goes quiet — so the session produces something real, and
-              the record of it is honest.
+              MimeBot follows the discussion, finds the matching unit notes, and offers a grounded question
+              when the room goes quiet. A clear, honest record is ready when the session ends.
             </p>
             <div className="hero-actions">
-              <a href={GITHUB_URL} className="btn btn-primary" target="_blank" rel="noopener noreferrer">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                  <polyline points="15 3 21 3 21 9" />
-                  <line x1="10" y1="14" x2="21" y2="3" />
-                </svg>
-                View the repository
-              </a>
+              <Link to="/app" className="btn btn-primary">Open the app <span aria-hidden="true">→</span></Link>
               <a href="#how-it-works" className="btn btn-ghost">See how it works</a>
             </div>
           </div>

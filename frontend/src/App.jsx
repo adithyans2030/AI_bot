@@ -75,7 +75,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.title = "Doubt-Clearing AI Co-host";
+    document.title = "MimeBot | Session workspace";
   }, []);
 
   // Pacing-gate poll: only fires a question when the backend's pacing gate
@@ -234,7 +234,10 @@ export default function App() {
     return (
       <div className="app-shell">
         <header className="app-header">
-          <h1>Doubt-Clearing AI Co-host</h1>
+          <div className="app-title-group">
+            <span className="app-kicker">MIMEBOT</span>
+            <h1>Session workspace</h1>
+          </div>
         </header>
         <section className="panel">
           <h2>Open AI Co-host from Moodle</h2>
@@ -251,15 +254,18 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <h1>Doubt-Clearing AI Co-host</h1>
+        <div className="app-title-group">
+          <span className="app-kicker">MIMEBOT</span>
+          <h1>Session workspace</h1>
+        </div>
         <div
           className="ai-badge"
           title="This is a clearly labeled AI assistant. It is never disguised as a student and never used to fake attendance."
         >
-          🤖 AI Co-host — assistant, not a student. One participant, always labeled.
+          AI assistant · not a student
         </div>
         {auth && auth.authenticated && (
-          <div className="status-line">
+          <div className="user-context">
             Signed in as {auth.name}
             {auth.course_title ? ` · ${auth.course_title}` : ""}
           </div>
@@ -322,7 +328,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="session-grid">
+      <main className="session-grid" aria-label="Session tools">
         <div className="col-transcript">
           <TranscriptPanel session={session} entries={transcriptEntries} onSendChunk={sendTranscriptChunk} />
         </div>
