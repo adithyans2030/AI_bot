@@ -4,117 +4,186 @@ Uses the `openai` package pointed at a local Ollama server's OpenAI-compatible
 endpoint, so no extra dependency is needed and no API key/credits/account is
 required. Swapping to a different OpenAI-compatible backend (cloud or local)
 is just a config change — see config.py.
+
+question_quality (code) picks facts from the notes that the teacher hasn't
+said yet; one model call phrases a question for each; question_quality then
+drops the ones that aren't fit to ask and picks the best of the rest.
 """
 from __future__ import annotations
 
+import logging
 from typing import List, Optional
 
 from openai import OpenAI
 
-from . import config
+from . import config, question_quality
 from .retrieval import ScoredChunk
 
+log = logging.getLogger("question_gen")
+
 _client = None
+
+
+class QuestionUnavailable(Exception):
+    """The model couldn't be reached, or took too long."""
 
 
 def get_client() -> OpenAI:
     global _client
     if _client is None:
-        _client = OpenAI(api_key=config.LLM_API_KEY, base_url=config.LLM_BASE_URL)
+        _client = OpenAI(
+            api_key=config.LLM_API_KEY,
+            base_url=config.LLM_BASE_URL,
+            timeout=config.LLM_TIMEOUT_SECONDS,
+            max_retries=0,  # a late question is worse than none; the next tick tries again
+        )
     return _client
 
 
+_EXAMPLE_LESSON = (
+    "Example. The teacher said: \"Water boils at 100 degrees at sea level. On a mountain it boils at a "
+    "lower temperature.\"\n"
+    "Fact 1: Cooking depends on temperature, so rice takes longer to cook on a mountain.\n"
+    "Fact 2: In a sealed pot trapped steam raises the pressure, so the boiling point rises.\n"
+)
+
 SYSTEM_PROMPT = (
-    "You generate ONE plausible student question for a college doubt-clearing "
-    "session. You are standing in for the students who didn't ask anything, "
-    "not for the teacher. Rules:\n"
-    "1. The question must be grounded in the provided unit material — don't "
-    "invent facts outside it.\n"
-    "2. Don't ask something the transcript already directly answered.\n"
-    "3. Sound like a real student thinking out loud, not a textbook or exam "
-    "question. Casual register, first person is fine (e.g. \"Wait, so...\", "
-    "\"I'm a bit confused about...\").\n"
-    "4. Output ONLY the question itself. No preamble, no quotes, no labels, "
-    "no explanation."
+    "You help in a live college class. You write the questions thoughtful students are "
+    "wondering about but are too shy to ask the teacher.\n\n"
+    "You get what the teacher just said, and some facts the teacher has NOT mentioned yet. "
+    "For each fact, write the question a curious student would ask, so that the fact is the "
+    "answer.\n"
+    "- Start with Why, How, What if, What happens or Which. Connect it to what the teacher just "
+    "said. No yes/no questions.\n"
+    "- Do NOT give the answer away. The student doesn't know the fact.\n"
+    "- ONE sentence of 10 to 25 words, in natural spoken English, using the lesson's own terms.\n"
+    "- It must make sense on its own to someone who only heard the teacher.\n\n"
+    + _EXAMPLE_LESSON
+    + "1: How does boiling at a lower temperature on a mountain change the time it takes to cook rice?\n"
+    "2: What would happen to the boiling point if we sealed the pot so the steam couldn't escape?"
 )
 
 # For the controller's ask_the_class action: a prompt aimed at getting real
 # students to answer. It is shown labelled as the AI Co-host, so it speaks
 # as the assistant, never as a student.
 CLASS_SYSTEM_PROMPT = (
-    "You are AI Co-host, a clearly labelled AI assistant in a live online college "
-    "class. Write ONE short prompt that invites the STUDENTS (not the teacher) to "
-    "answer or discuss something from what is being taught. Rules:\n"
-    "1. It must be grounded in the provided unit material — don't invent facts "
-    "outside it.\n"
-    "2. Make it easy to answer out loud in a sentence or two, e.g. \"Can someone "
-    "explain why...?\" or \"What do you all think happens when...?\".\n"
-    "3. Never pretend to be a student, and don't address the teacher.\n"
-    "4. Output ONLY the prompt itself. No preamble, no quotes, no labels, no "
-    "explanation."
+    "You are AI Co-host, a clearly labelled AI assistant in a live online college class. You "
+    "write short prompts that get the STUDENTS (not the teacher) thinking and talking.\n\n"
+    "You get what the teacher just said, and some facts that have NOT been mentioned yet. For "
+    "each fact, write one prompt for the students, so that the fact is the answer.\n"
+    "- Speak to the students: \"Can anyone explain why...?\", \"What do you think happens if...?\"\n"
+    "- It can be answered out loud in a sentence or two, with a reason and not just yes or no.\n"
+    "- Do NOT give the answer away.\n"
+    "- ONE sentence of 10 to 25 words, using the lesson's own terms.\n"
+    "- Never pretend to be a student, and don't address the teacher.\n\n"
+    + _EXAMPLE_LESSON
+    + "1: What do you think boiling at a lower temperature does to the time it takes to cook rice?\n"
+    "2: Can anyone explain what happens to the boiling point if we seal the pot so the steam can't escape?"
 )
 
 
+def _limit_words(text: str, max_words: int, keep: str) -> str:
+    words = text.split()
+    if len(words) <= max_words:
+        return text.strip()
+    return " ".join(words[:max_words] if keep == "start" else words[-max_words:])
+
+
 def build_user_prompt(
-    chunks: List[ScoredChunk],
+    targets: List[question_quality.Target],
     transcript_window: str,
     slide_text: Optional[str] = None,
-    previously_asked_previews: Optional[List[str]] = None,
+    previous_questions: Optional[List[str]] = None,
     wrap_up: bool = False,
     audience: str = "teacher",
 ) -> str:
-    chunks_block = "\n\n".join(f"[Chunk {c.chunk_id}]\n{c.text}" for c in chunks) or "(none retrieved)"
-    transcript_block = transcript_window.strip() or "(no recent transcript)"
+    transcript_block = (
+        _limit_words(transcript_window, config.QUESTION_TRANSCRIPT_WORDS, "end") or "(no recent transcript)"
+    )
     slide_block = (
-        f"\n\nCurrently visible on the shared slide:\n{slide_text.strip()}" if slide_text and slide_text.strip() else ""
+        f"\n\nCurrently visible on the shared slide:\n{_limit_words(slide_text, 80, 'start')}"
+        if slide_text and slide_text.strip()
+        else ""
     )
     # Omitted entirely when empty (session start) — "Questions already
     # asked: (none)" wastes tokens and adds no signal.
     asked_block = (
-        "\n\nQuestions already asked this session (don't repeat these):\n"
-        + "\n".join(f"- {preview}" for preview in previously_asked_previews)
-        if previously_asked_previews
+        "\n\nQuestions already asked this session (ask something different):\n"
+        + "\n".join(f"- {q}" for q in previous_questions[-6:])
+        if previous_questions
         else ""
     )
     wrap_up_block = (
-        "\n\nThis is an end-of-session wrap-up moment, not a normal "
-        "mid-lecture interruption — phrase it as a gentle nudge toward "
-        "something not yet covered, e.g. \"Before we wrap up, some of you "
-        "might still be wondering about...\"."
+        "\n\nThis is an end-of-session wrap-up moment: the class is about to end and these facts have not "
+        "come up at all, so name the topic in each question."
         if wrap_up
         else ""
     )
-    return (
-        f"Relevant unit material:\n{chunks_block}\n\n"
-        f"Recent transcript of what the teacher has been saying:\n{transcript_block}"
-        f"{slide_block}{asked_block}{wrap_up_block}\n\n"
-        + ("Write one prompt for the students now." if audience == "class" else "Generate one student question now.")
+    facts = "\n".join(
+        f"Fact {i}: {(t.context + ' ' if t.context else '') + t.fact}" for i, t in enumerate(targets, start=1)
     )
+    kind = "prompt for the students" if audience == "class" else "student question"
+    return (
+        f"The teacher just said:\n{transcript_block}"
+        f"{slide_block}{asked_block}{wrap_up_block}\n\n"
+        f"Facts the teacher has not mentioned:\n{facts}\n\n"
+        f"Write one {kind} for each fact, numbered, one per line, and nothing else."
+    )
+
+
+def generate_candidates(
+    chunks: List[ScoredChunk],
+    transcript_window: str,
+    slide_text: Optional[str] = None,
+    previous_questions: Optional[List[str]] = None,
+    wrap_up: bool = False,
+    audience: str = "teacher",
+) -> List[question_quality.Candidate]:
+    """Everything the model proposed for this moment, scored, best first."""
+    previous = list(previous_questions or [])
+    chunk_texts = [c.text for c in chunks]
+    said = _limit_words(
+        " ".join(part for part in (slide_text, transcript_window) if part), config.QUESTION_TRANSCRIPT_WORDS, "end"
+    )
+    targets = question_quality.pick_targets(chunk_texts, said, previous)
+    if not targets:
+        return []  # nothing unsaid in the notes to ask about; never invent something
+    try:
+        response = get_client().chat.completions.create(
+            model=config.LLM_MODEL,
+            messages=[
+                {"role": "system", "content": CLASS_SYSTEM_PROMPT if audience == "class" else SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": build_user_prompt(targets, transcript_window, slide_text, previous, wrap_up, audience),
+                },
+            ],
+            temperature=0.5,
+            max_tokens=220,
+        )
+    except Exception as exc:
+        raise QuestionUnavailable(f"The AI model could not be reached: {exc}") from exc
+
+    parsed = question_quality.parse_candidates(response.choices[0].message.content or "", targets)
+    candidates = question_quality.assess(parsed, chunk_texts, said, previous)
+    for c in candidates:
+        log.debug("candidate %.2f %s: %s", c.score, c.problem or "ok", c.text)
+    return candidates
 
 
 def generate_question(
     chunks: List[ScoredChunk],
     transcript_window: str,
     slide_text: Optional[str] = None,
-    previously_asked_previews: Optional[List[str]] = None,
+    previous_questions: Optional[List[str]] = None,
     wrap_up: bool = False,
     audience: str = "teacher",
 ) -> str:
-    """audience="teacher": a student-style question for the teacher (the
-    default). audience="class": a prompt inviting the students to answer."""
-    client = get_client()
-    response = client.chat.completions.create(
-        model=config.LLM_MODEL,
-        messages=[
-            {"role": "system", "content": CLASS_SYSTEM_PROMPT if audience == "class" else SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": build_user_prompt(
-                    chunks, transcript_window, slide_text, previously_asked_previews, wrap_up, audience
-                ),
-            },
-        ],
-        temperature=0.8,
-        max_tokens=120,
-    )
-    return response.choices[0].message.content.strip()
+    """The best question for this moment, or "" if none was good enough.
+
+    audience="teacher": a student-style question for the teacher (the
+    default). audience="class": a prompt inviting the students to answer.
+    Raises QuestionUnavailable if the model can't be reached."""
+    candidates = generate_candidates(chunks, transcript_window, slide_text, previous_questions, wrap_up, audience)
+    best = candidates[0] if candidates else None
+    return best.text if best is not None and best.problem is None else ""

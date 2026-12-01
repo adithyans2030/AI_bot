@@ -4,6 +4,9 @@
 // How often we ask the backend "is it time for a question?"
 export const TICK_POLL_MS = 5000;
 
+// How often the Alina panel refreshes while Alina is in a class.
+export const ALINA_POLL_MS = 2500;
+
 // How often a slide frame is captured and sent while "Share slide" is on.
 // Kept in seconds (not ms) to match the backend's SLIDE_CAPTURE_INTERVAL_SECONDS
 // (app/config.py) at a glance — convert to ms only where actually used.

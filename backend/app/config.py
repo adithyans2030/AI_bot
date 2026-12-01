@@ -103,10 +103,35 @@ CONTROLLER_RECONSULT_SECONDS = int(os.environ.get("CONTROLLER_RECONSULT_SECONDS"
 # Hard limits the AI can never override.
 MAX_QUESTIONS_PER_HOUR = int(os.environ.get("MAX_QUESTIONS_PER_HOUR", "6"))
 MIN_SECONDS_BETWEEN_QUESTIONS = int(os.environ.get("MIN_SECONDS_BETWEEN_QUESTIONS", "90"))
+# Before the first question, the wait is this instead (from the start of the
+# session). Must be well under MATCH_WINDOW_SECONDS, or what the teacher
+# opened with is forgotten before a question about it is allowed.
+FIRST_QUESTION_AFTER_SECONDS = int(os.environ.get("FIRST_QUESTION_AFTER_SECONDS", "30"))
 # A generated question must be at least this similar (cosine, local
 # embedding model) to the course chunks it was based on, or it is dropped
 # as off-topic. Calibrate on real lectures before relying on the number.
 MIN_GROUNDING_SCORE = float(os.environ.get("MIN_GROUNDING_SCORE", "0.30"))
+# --- Question quality ---
+# Several candidate questions are written per moment and the best one that
+# passes every check in question_quality.py is asked (or none is).
+QUESTION_MIN_WORDS = int(os.environ.get("QUESTION_MIN_WORDS", "6"))
+QUESTION_MAX_WORDS = int(os.environ.get("QUESTION_MAX_WORDS", "32"))
+# Cosine similarity to an earlier question at or above this = a repeat.
+QUESTION_REPEAT_SIMILARITY = float(os.environ.get("QUESTION_REPEAT_SIMILARITY", "0.80"))
+# Cosine similarity to one sentence the teacher just said at or above this =
+# the teacher's own words turned into a question.
+QUESTION_ECHO_SIMILARITY = float(os.environ.get("QUESTION_ECHO_SIMILARITY", "0.92"))
+# A fact from the notes counts as already said when it is at least this
+# similar to a sentence the teacher just said; no question is asked about it.
+QUESTION_COVERED_SIMILARITY = float(os.environ.get("QUESTION_COVERED_SIMILARITY", "0.80"))
+# How much is sent to the model. Short and focused beats long: small models
+# lose the thread, and reading the prompt is most of the waiting time.
+QUESTION_TRANSCRIPT_WORDS = int(os.environ.get("QUESTION_TRANSCRIPT_WORDS", "200"))
+# A model call that takes longer than this is given up on, so a stuck model
+# can't freeze the class. Generous by default: a laptop model that has just
+# been loaded can need about a minute.
+LLM_TIMEOUT_SECONDS = float(os.environ.get("LLM_TIMEOUT_SECONDS", "90"))
+
 # Planned class length, used to judge "near the end" for wrap-up. Can be
 # set per session when it starts.
 CLASS_LENGTH_MINUTES = int(os.environ.get("CLASS_LENGTH_MINUTES", "60"))
@@ -173,14 +198,40 @@ ALINA_INTRO_MESSAGE = os.environ.get(
     "Hi everyone, I'm Alina, an AI assistant (not a real student). I'll ask the odd question "
     "about today's topic. I don't record attendance or keep what students say.",
 )
+ALINA_INTRO_IS_CUSTOM = bool(os.environ.get("ALINA_INTRO_MESSAGE", "").strip())
+# Used with Attendee unless ALINA_INTRO_MESSAGE is set: our own server holds
+# the captions during class, so the text above would not be accurate.
+ALINA_INTRO_MESSAGE_ATTENDEE = (
+    "Hi everyone, I'm Alina, an AI assistant (not a real student). I'll ask the odd question "
+    "about today's topic. I follow the class through captions and don't report attendance. "
+    "The meeting bot's copy of captions and chat is deleted after class."
+)
 # Which meeting-bot service puts Alina into the call:
 #   "simulated": no real meeting; for development and tests (feed speech
 #                through POST /lms/meetings/{id}/simulate).
 #   "recall":    Recall.ai joins the real Google Meet (needs RECALL_API_KEY).
+#   "attendee":  a self-hosted Attendee server joins it (needs ATTENDEE_*).
 MEETING_BOT_PROVIDER = os.environ.get("MEETING_BOT_PROVIDER", "simulated").strip().lower()
 RECALL_API_KEY = os.environ.get("RECALL_API_KEY", "")
 # Recall region your API key belongs to: us-west-2, us-east-1, eu-central-1, ap-northeast-1.
 RECALL_REGION = os.environ.get("RECALL_REGION", "us-west-2")
+# Attendee (self-hosted). The base URL has no default on purpose: class data
+# must never go to someone else's server by accident.
+ATTENDEE_BASE_URL = os.environ.get("ATTENDEE_BASE_URL", "").strip().rstrip("/")
+ATTENDEE_API_KEY = os.environ.get("ATTENDEE_API_KEY", "").strip()
+# From Attendee's Settings > Webhooks page. Events without a valid signature
+# are refused.
+ATTENDEE_WEBHOOK_SECRET = os.environ.get("ATTENDEE_WEBHOOK_SECRET", "").strip()
+ATTENDEE_CAPTION_LANGUAGE = os.environ.get("ATTENDEE_CAPTION_LANGUAGE", "en-IN").strip()
+# Join with Alina's own Google account (needed if Meet only admits signed-in
+# users). Meet then shows the account's name: it must equal ALINA_NAME.
+ATTENDEE_USE_LOGIN = _env_bool("ATTENDEE_USE_LOGIN", False)
+ATTENDEE_LOGIN_GROUP = os.environ.get("ATTENDEE_LOGIN_GROUP", "").strip()
+# Someone who started speaking is taken to have stopped after this long
+# without any sign of them, in case the "stopped" event got lost.
+SPEAKING_MAX_SECONDS = float(os.environ.get("SPEAKING_MAX_SECONDS", "120"))
+# How long to wait to see a sent question appear in the Meet chat.
+CHAT_CONFIRM_SECONDS = float(os.environ.get("CHAT_CONFIRM_SECONDS", "20"))
 # Shared secret in the webhook URL Recall calls (?token=...). Generated
 # under data/lti/ if left empty.
 BOT_WEBHOOK_TOKEN = os.environ.get("BOT_WEBHOOK_TOKEN", "")

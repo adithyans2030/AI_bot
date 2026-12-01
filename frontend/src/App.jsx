@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api.js";
 import { TICK_POLL_MS } from "./config.js";
+import AlinaPanel from "./components/AlinaPanel.jsx";
 import UnitPanel from "./components/UnitPanel.jsx";
 import SessionPanel from "./components/SessionPanel.jsx";
 import TranscriptPanel from "./components/TranscriptPanel.jsx";
@@ -170,6 +171,8 @@ export default function App() {
             why: result.agent ? result.agent.reason : null,
           },
         ]);
+      } else if (force && result.message) {
+        setSessionStatus(result.message);
       }
     } catch (err) {
       setSessionStatus(`Tick error: ${err.message}`);
@@ -292,6 +295,8 @@ export default function App() {
           </span>
         </div>
       )}
+
+      <AlinaPanel auth={auth} units={units} selectedUnitId={selectedUnitId} browserSessionRunning={!!session} />
 
       {session ? (
         <>

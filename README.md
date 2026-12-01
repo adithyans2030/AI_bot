@@ -292,6 +292,11 @@ chat messages appear in the meeting's `simulated_chat`.
 someone admits it, and meetings restricted to university accounts block it
 unless the Google Workspace admin allows it.
 
+**Self-hosted instead of Recall.ai:** `MEETING_BOT_PROVIDER=attendee` uses an
+[Attendee](https://github.com/attendee-labs/attendee) server run by the
+university (`attendee_bot.py`). Its captions, chat and participant list are
+deleted after every class (`bot_cleanup.py`). See `ATTENDEE_SETUP.md`.
+
 ## Testing
 
 ```bash

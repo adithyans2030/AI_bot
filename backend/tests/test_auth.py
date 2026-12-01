@@ -64,6 +64,7 @@ def test_health_and_me_stay_public():
         "authenticated": False,
         "name": None,
         "course_title": None,
+        "course_id": None,
         "is_staff": False,
     }
 

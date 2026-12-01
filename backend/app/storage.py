@@ -125,6 +125,16 @@ def load_meeting(meeting_id: str) -> Dict[str, Any]:
     return _read_json(meeting_path(meeting_id))
 
 
+def list_meetings() -> List[Dict[str, Any]]:
+    meetings = []
+    for path in sorted(config.MEETINGS_DIR.glob("*.json")):
+        try:
+            meetings.append(_read_json(path))
+        except (OSError, ValueError):
+            continue  # one unreadable file must not hide the others
+    return meetings
+
+
 def meeting_exists(meeting_id: str) -> bool:
     try:
         return meeting_path(meeting_id).exists()

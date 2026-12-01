@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, config, ingestion, lms_routes, lti, session_manager, storage
+from . import alina, auth, config, ingestion, lms_routes, lti, session_manager, storage
 from .auth import User, optional_user, require_teacher
 
 app = FastAPI(title="Doubt-Clearing AI Co-host", version="0.3.0")
@@ -27,6 +27,14 @@ def warm_up_embedding_model():
     import threading
 
     threading.Thread(target=ingestion.get_embedder, daemon=True).start()
+
+
+@app.on_event("startup")
+def recover_meetings():
+    """Meetings cut off by a restart: their bot leaves and its class data is
+    deleted (Attendee only)."""
+    alina.recover_meetings()
+
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 
@@ -110,6 +118,7 @@ def me(user: Optional[User] = Depends(optional_user)):
         "authenticated": user is not None,
         "name": user.name if user else None,
         "course_title": user.course_title if user else None,
+        "course_id": user.course_id if user else None,
         "is_staff": user.is_staff if user else False,
     }
 

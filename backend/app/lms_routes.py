@@ -33,6 +33,8 @@ class CourseSettingsRequest(BaseModel):
 class StartMeetingRequest(BaseModel):
     meet_url: Optional[str] = None  # defaults to the course's saved link
     class_minutes: Optional[int] = Field(default=None, ge=10, le=300)
+    # Use this saved unit's notes instead of syncing from Moodle.
+    unit_id: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class SimulateRequest(BaseModel):
@@ -108,8 +110,14 @@ def sync_course_notes(course_id: str, force: bool = False, user: User = Depends(
 @router.post("/lms/courses/{course_id}/meetings")
 def start_meeting(course_id: str, req: StartMeetingRequest, user: User = Depends(require_teacher)):
     """The subject page's "Start meeting": Alina loads the notes from
-    Moodle and joins the class."""
+    Moodle (or the chosen saved unit) and joins the class."""
     _course(course_id, user)
+    if req.unit_id:
+        # 404 for another course's unit too, so ids can't be probed.
+        if not storage.unit_exists(req.unit_id) or not auth.can_see_course_item(
+            user, storage.load_unit(req.unit_id).get("course_id")
+        ):
+            raise HTTPException(404, "Unit not found")
     try:
         record = alina.start_meeting(
             course_id,
@@ -117,6 +125,7 @@ def start_meeting(course_id: str, req: StartMeetingRequest, user: User = Depends
             meeting_url=req.meet_url,
             class_minutes=req.class_minutes,
             course_name=user.course_title,
+            unit_id=req.unit_id,
         )
     except alina.MeetingError as exc:
         raise HTTPException(400, str(exc))
@@ -137,6 +146,16 @@ def stop_meeting(meeting_id: str, user: User = Depends(require_teacher)):
         raise HTTPException(404, str(exc))
 
 
+@router.post("/lms/meetings/{meeting_id}/ask")
+def ask_now(meeting_id: str, user: User = Depends(require_teacher)):
+    """The teacher's "Ask now": Alina asks a question straight away."""
+    _meeting(meeting_id, user)
+    try:
+        return alina.public_view(alina.ask_now(meeting_id))
+    except alina.MeetingError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @router.post("/lms/meetings/{meeting_id}/simulate")
 def simulate_speech(meeting_id: str, req: SimulateRequest, user: User = Depends(require_teacher)):
     """Development only (MEETING_BOT_PROVIDER=simulated): pretend the
@@ -148,7 +167,7 @@ def simulate_speech(meeting_id: str, req: SimulateRequest, user: User = Depends(
         raise HTTPException(400, str(exc))
 
 
-# --- Meeting-bot webhook (called by Recall.ai, not by browsers) ---
+# --- Meeting-bot webhook (called by Recall.ai or Attendee, not by browsers) ---
 
 
 @router.post("/bot/webhook")
@@ -163,4 +182,6 @@ async def bot_webhook(request: Request, token: Optional[str] = None):
         raise HTTPException(400, "Expected JSON")
     if not isinstance(payload, dict):
         raise HTTPException(400, "Expected a JSON object")
+    if not alina.check_webhook_signature(payload, request.headers.get("x-webhook-signature")):
+        raise HTTPException(401, "Invalid webhook signature")
     return alina.handle_event(payload)

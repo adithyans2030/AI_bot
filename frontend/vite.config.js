@@ -15,6 +15,7 @@ export default defineConfig({
       "/health": "http://localhost:8000",
       "/auth": "http://localhost:8000",
       "/lti": "http://localhost:8000",
+      "/lms": "http://localhost:8000",
     },
   },
   build: {

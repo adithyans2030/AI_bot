@@ -1,0 +1,79 @@
+/* Alina's panel. Uses the workspace's own colours and components (styles.css). */
+
+.app-shell .alina-panel { margin: 16px 0 24px; }
+
+.app-shell .alina-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.app-shell .alina-head h2 { margin: 0; }
+
+.app-shell .alina-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+.app-shell .alina-form select,
+.app-shell .alina-form input { width: 100%; }
+
+.app-shell .alina-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 140px;
+  max-height: 340px;
+}
+
+.app-shell .alina-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 80%;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #fff;
+  align-self: flex-start;
+  overflow-wrap: anywhere;
+}
+.app-shell .alina-line--alina {
+  align-self: flex-end;
+  background: #fbf8f1;
+  border-color: #e8ddc8;
+}
+.app-shell .alina-line--student { border-style: dashed; color: var(--text-secondary); }
+
+.app-shell .alina-who {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.app-shell .alina-who .ts { font-weight: 400; color: var(--text-secondary); }
+
+.app-shell .alina-speech { flex: 1; min-width: 0; }
+
+.app-shell .alina-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid #e3b7b0;
+  border-radius: var(--radius-sm);
+  background: #fdf3f1;
+  color: #8a2a1b;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .app-shell .alina-panel { margin: 14px 0 18px; }
+  .app-shell .alina-line { max-width: 94%; }
+  .app-shell .alina-speech { flex-basis: 100%; }
+}

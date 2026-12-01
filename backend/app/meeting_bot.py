@@ -2,11 +2,13 @@
 events they send back.
 
 Google Meet has no official API for a third-party participant to join and
-listen, so a bot service does it. Two providers share one small interface:
+listen, so a bot service does it. Three providers share one small interface:
 
 - RecallBotProvider: Recall.ai (https://docs.recall.ai). Its bot joins the
   real Google Meet under Alina's name, streams a live transcript to our
   webhook, and posts Alina's questions in the meeting chat.
+- AttendeeBotProvider (attendee_bot.py): Attendee, hosted by the university
+  itself, so class data doesn't go to a meeting-bot company.
 - SimulatedBotProvider: no real meeting. For development and tests: speech
   is fed in through POST /lms/meetings/{id}/simulate, and "chat messages"
   are kept in memory.
@@ -119,17 +121,37 @@ class RecallBotProvider:
 _provider = None
 
 
+def _build(name: str):
+    if name == "recall":
+        return RecallBotProvider(config.RECALL_API_KEY, config.RECALL_REGION)
+    if name == "attendee":
+        from .attendee_bot import AttendeeBotProvider
+
+        return AttendeeBotProvider(
+            config.ATTENDEE_BASE_URL,
+            config.ATTENDEE_API_KEY,
+            config.ATTENDEE_WEBHOOK_SECRET,
+            caption_language=config.ATTENDEE_CAPTION_LANGUAGE,
+            use_login=config.ATTENDEE_USE_LOGIN,
+            login_group=config.ATTENDEE_LOGIN_GROUP,
+        )
+    if name == "simulated":
+        return SimulatedBotProvider()
+    raise BotProviderError(f"Unknown MEETING_BOT_PROVIDER: {name}")
+
+
 def get_provider():
     """The configured provider (one instance per process)."""
     global _provider
     if _provider is None or _provider.name != config.MEETING_BOT_PROVIDER:
-        if config.MEETING_BOT_PROVIDER == "recall":
-            _provider = RecallBotProvider(config.RECALL_API_KEY, config.RECALL_REGION)
-        elif config.MEETING_BOT_PROVIDER == "simulated":
-            _provider = SimulatedBotProvider()
-        else:
-            raise BotProviderError(f"Unknown MEETING_BOT_PROVIDER: {config.MEETING_BOT_PROVIDER}")
+        _provider = _build(config.MEETING_BOT_PROVIDER)
     return _provider
+
+
+def provider_named(name: str):
+    """The provider a meeting was started with, even if the setting has
+    changed since (its class data still has to be deleted)."""
+    return get_provider() if name == config.MEETING_BOT_PROVIDER else _build(name)
 
 
 # --- Events coming back from the meeting ---
@@ -144,7 +166,9 @@ class Participant:
 
 @dataclass
 class BotEvent:
-    kind: str  # "transcript" | "speech_on" | "chat" | "status" | "other"
+    # "transcript" | "speech_on" | "speech_start" | "speech_stop" | "chat" |
+    # "status" | "problem" | "other"
+    kind: str
     bot_id: Optional[str]
     participant: Optional[Participant] = None
     text: str = ""

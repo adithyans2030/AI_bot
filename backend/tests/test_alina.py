@@ -255,3 +255,91 @@ def test_teachers_only_reach_their_own_course_and_meetings(monkeypatch):
     finally:
         alina.stop_meeting(meeting["id"])
         _cleanup(meeting)
+
+
+# --- Running without Moodle, on a saved unit ---
+
+
+@pytest.fixture
+def saved_unit():
+    resp = client.post("/units", json={"name": "BST", "text": TEACHER_SPEECH + " " + ON_TOPIC})
+    unit_id = resp.json()["id"]
+    yield unit_id
+    storage.unit_path(unit_id).unlink()
+
+
+def test_alina_can_start_on_a_saved_unit_without_moodle(setup, saved_unit):
+    meeting = _start(unit_id=saved_unit)
+    try:
+        assert meeting["status"] == "in_call" and meeting["notes"]["unit_id"] == saved_unit
+        assert setup.calls == []  # Moodle was never contacted
+    finally:
+        alina.stop_meeting(meeting["id"])
+        _cleanup(meeting)
+
+
+def test_unknown_unit_is_refused():
+    client.put(f"/lms/courses/{COURSE_ID}/settings", json={"meet_url": MEET})
+    assert client.post(f"/lms/courses/{COURSE_ID}/meetings", json={"unit_id": "nope"}).status_code == 404
+    assert client.post(f"/lms/courses/{COURSE_ID}/meetings", json={"unit_id": "../x"}).status_code == 422
+
+
+def test_another_courses_unit_is_refused(monkeypatch, saved_unit):
+    unit = storage.load_unit(saved_unit)
+    storage.save_unit({**unit, "course_id": "someone-elses"})
+    monkeypatch.setattr(config, "AUTH_REQUIRED", True)
+    monkeypatch.setattr(config, "APP_SECRET", "test-secret-" + "z" * 32)
+    user = auth.User(sub="t1", name="T", is_staff=True, course_id=COURSE_ID, course_title="DS")
+    resp = client.post(
+        f"/lms/courses/{COURSE_ID}/meetings",
+        json={"unit_id": saved_unit, "meet_url": MEET},
+        headers={"Authorization": f"Bearer {auth.issue_app_token(user)}"},
+    )
+    assert resp.status_code == 404
+
+
+def test_ask_now_posts_a_question_in_the_chat(monkeypatch, saved_unit):
+    # Whatever the controller would have said: the teacher asked for it.
+    monkeypatch.setattr(controller, "decide", lambda obs: Decision(controller.STAY_SILENT, "No.", "agent"))
+    meeting = _start(unit_id=saved_unit)
+    try:
+        client.post(f"/lms/meetings/{meeting['id']}/simulate", json={"speaker": "teacher", "text": TEACHER_SPEECH})
+        status = client.post(f"/lms/meetings/{meeting['id']}/ask").json()
+        assert status["simulated_chat"][-1] == ON_TOPIC
+        assert status["questions"][0]["reason"] in ("manual", "silence", "interval")
+        assert status["notice"] is None
+    finally:
+        alina.stop_meeting(meeting["id"])
+        _cleanup(meeting)
+
+
+def test_ask_now_explains_itself_when_there_is_no_question(monkeypatch, saved_unit):
+    monkeypatch.setattr(session_manager.question_gen, "generate_question", lambda *a, **k: "")
+    meeting = _start(unit_id=saved_unit)
+    try:
+        client.post(f"/lms/meetings/{meeting['id']}/simulate", json={"speaker": "teacher", "text": TEACHER_SPEECH})
+        status = client.post(f"/lms/meetings/{meeting['id']}/ask").json()
+        assert status["questions"] == [] and "No question good enough" in status["notice"]
+    finally:
+        alina.stop_meeting(meeting["id"])
+        _cleanup(meeting)
+
+
+def test_meeting_status_shows_the_pause_switch(saved_unit):
+    meeting = _start(unit_id=saved_unit)
+    try:
+        assert meeting["paused"] is False
+        client.post(f"/sessions/{meeting['session_id']}/pause", json={"paused": True})
+        assert client.get(f"/lms/meetings/{meeting['id']}").json()["paused"] is True
+    finally:
+        alina.stop_meeting(meeting["id"])
+        _cleanup(meeting)
+
+
+def test_ask_now_after_the_meeting_ended_is_refused(saved_unit):
+    meeting = _start(unit_id=saved_unit)
+    try:
+        client.post(f"/lms/meetings/{meeting['id']}/stop")
+        assert client.post(f"/lms/meetings/{meeting['id']}/ask").status_code == 400
+    finally:
+        _cleanup(meeting)

@@ -55,4 +55,13 @@ export const api = {
   wrapUp: (sessionId) => post(`/sessions/${sessionId}/wrap-up`),
   addNote: (sessionId, text) => post(`/sessions/${sessionId}/note`, { text }),
   endSession: (sessionId) => post(`/sessions/${sessionId}/end`),
+
+  // Alina, the meeting agent.
+  coursePage: (courseId) => get(`/lms/courses/${courseId}`),
+  startMeeting: (courseId, options) => post(`/lms/courses/${courseId}/meetings`, options),
+  meetingStatus: (meetingId) => get(`/lms/meetings/${meetingId}`),
+  stopMeeting: (meetingId) => post(`/lms/meetings/${meetingId}/stop`),
+  askNow: (meetingId) => post(`/lms/meetings/${meetingId}/ask`),
+  // Practice class only (MEETING_BOT_PROVIDER=simulated).
+  simulateSpeech: (meetingId, speaker, text) => post(`/lms/meetings/${meetingId}/simulate`, { speaker, text }),
 };

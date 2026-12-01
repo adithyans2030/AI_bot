@@ -43,6 +43,7 @@ PRECHECK_MESSAGES = {
     "student_speaking": "A student is speaking, so the co-host waits.",
     "no_content": "Nothing has been said yet to base a question on.",
     "cooldown": "A question was asked recently.",
+    "just_started": "The class has only just started.",
     "budget": "This hour's question budget is used up.",
     "teacher_speaking": "The teacher is talking, so the co-host waits for a pause.",
     "recently_decided": "The co-host checked this moment a few seconds ago.",
@@ -95,7 +96,13 @@ def precheck(
         return "student_speaking"
     if not obs.has_content:
         return "no_content"
-    if obs.seconds_since_last_question < config.MIN_SECONDS_BETWEEN_QUESTIONS:
+    if obs.questions_asked == 0:
+        # No question yet, so this counts from the start of the session.
+        if obs.seconds_since_last_question < min(
+            config.FIRST_QUESTION_AFTER_SECONDS, config.MIN_SECONDS_BETWEEN_QUESTIONS
+        ):
+            return "just_started"
+    elif obs.seconds_since_last_question < config.MIN_SECONDS_BETWEEN_QUESTIONS:
         return "cooldown"
     if obs.questions_last_hour >= config.MAX_QUESTIONS_PER_HOUR:
         return "budget"

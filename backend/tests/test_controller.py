@@ -107,6 +107,7 @@ def test_parse_decision_rejects_unusable_replies(reply):
         ({"student_speaking": True}, {}, "student_speaking"),
         ({}, {"has_content": False}, "no_content"),
         ({}, {"seconds_since_last_question": 30}, "cooldown"),
+        ({}, {"seconds_since_last_question": 10, "questions_asked": 0}, "just_started"),
         ({}, {"questions_last_hour": 6}, "budget"),
         ({}, {"silence_seconds": 2, "seconds_since_last_question": 120}, "teacher_speaking"),
         ({"seconds_since_last_decision": 5}, {}, "recently_decided"),

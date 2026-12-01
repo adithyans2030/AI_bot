@@ -6,6 +6,7 @@ every mutating event so a crash doesn't lose the log.
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
@@ -16,6 +17,8 @@ import numpy as np
 
 from . import config, controller, ingestion, question_gen, retrieval, session_log, slide_vision, storage
 from .pacing import PacingGate
+
+log = logging.getLogger("session_manager")
 
 
 @dataclass
@@ -56,6 +59,8 @@ class SessionRuntime:
     # only (see there for why): the endpoint that's actually polled
     # automatically and repeatedly, not the click-triggered ones.
     lock: threading.Lock = field(default_factory=threading.Lock)
+    # Meeting-bot caption id -> its transcript entry (see add_transcript).
+    utterances: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     # --- AI controller state (in memory; decisions are also in the log) ---
     # Teacher's pause switch: while set, the co-host never acts on its own.
     paused: bool = False
@@ -63,11 +68,22 @@ class SessionRuntime:
     question_times: List[float] = field(default_factory=list)
     # When the controller last consulted the AI (rate-limits LLM calls).
     last_decision_at: Optional[float] = None
+    # The questions asked so far, so new ones don't repeat them.
+    asked_questions: List[str] = field(default_factory=list)
+    # When generation last produced nothing usable (rate-limits retries in
+    # rules mode, where no controller decision does it).
+    last_failed_at: Optional[float] = None
     # The controller runs wrap-up at most once per session.
     agent_wrap_up_done: bool = False
 
 
 ACTIVE_SESSIONS: Dict[str, SessionRuntime] = {}
+
+FAILURE_MESSAGES = {
+    "no_good_question": "No question good enough to ask came up. Try again once more has been said.",
+    "no_content": "Nothing has been said yet to base a question on.",
+    "llm_unavailable": "The AI model isn't answering. Check that Ollama is running.",
+}
 
 
 class SessionNotFound(Exception):
@@ -130,12 +146,33 @@ def _get_runtime(session_id: str) -> SessionRuntime:
     return runtime
 
 
-def add_transcript(session_id: str, text: str, timestamp: Optional[float] = None) -> None:
+def add_transcript(
+    session_id: str, text: str, timestamp: Optional[float] = None, utterance_id: Optional[str] = None
+) -> None:
+    """utterance_id: a meeting bot can send the same caption again, possibly
+    corrected. It then replaces the first version instead of being added."""
     runtime = _get_runtime(session_id)
     ts = timestamp if timestamp is not None else time.time()
-    runtime.session["transcript"].append({"text": text, "timestamp": ts})
+    known = runtime.utterances.get(utterance_id) if utterance_id else None
+    if known is not None:
+        if known["text"] == text:
+            # Also the way a retry arrives after a failed save: save again.
+            storage.save_session(runtime.session)
+            return
+        known["text"] = text
+    else:
+        entry = {"text": text, "timestamp": ts}
+        runtime.session["transcript"].append(entry)
+        if utterance_id:
+            runtime.utterances[utterance_id] = entry
     runtime.pacing.note_speech(ts)
     storage.save_session(runtime.session)
+
+
+def note_teacher_speaking(session_id: str) -> None:
+    """The teacher is talking right now, even though the words haven't
+    arrived yet. Only resets the silence timer; nothing is stored."""
+    _get_runtime(session_id).pacing.note_speech(time.time())
 
 
 def get_session_record(session_id: str) -> Dict[str, Any]:
@@ -171,6 +208,12 @@ def _recent_transcript_window(runtime: SessionRuntime, now: float, window_second
     cutoff = now - window_seconds
     recent = [t["text"] for t in runtime.session["transcript"] if t["timestamp"] >= cutoff]
     return " ".join(recent)
+
+
+def _last_spoken(runtime: SessionRuntime, max_words: int = 150) -> str:
+    """The last thing the teacher said, however long ago."""
+    words = " ".join(t["text"] for t in runtime.session["transcript"]).split()
+    return " ".join(words[-max_words:])
 
 
 def _chunk_preview(text: str, max_words: int = 12) -> str:
@@ -252,14 +295,17 @@ def _current_slide_signal(runtime: SessionRuntime, now: float) -> Optional[Dict[
     return {"slide_title": slide.slide_title, "key_text": slide.key_text}
 
 
-def match_topic(session_id: str, now: Optional[float] = None) -> List[retrieval.ScoredChunk]:
+def match_topic(
+    session_id: str, now: Optional[float] = None, window_text: Optional[str] = None
+) -> List[retrieval.ScoredChunk]:
     """Run topic matching against the recent transcript window, and — when
     a fresh slide read is available — also against the slide's title/text,
     then merge. Run and log exactly as before when no slide signal exists
     (the default: nothing changes if this feature is never used)."""
     runtime = _get_runtime(session_id)
     now = now if now is not None else time.time()
-    window_text = _recent_transcript_window(runtime, now, config.MATCH_WINDOW_SECONDS)
+    if window_text is None:
+        window_text = _recent_transcript_window(runtime, now, config.MATCH_WINDOW_SECONDS)
     slide_signal = _current_slide_signal(runtime, now)
 
     top_chunks: List[retrieval.ScoredChunk] = []
@@ -337,6 +383,18 @@ def _grounding_score(runtime: SessionRuntime, question: str, chunks: List[retrie
     return float(np.max(scores))
 
 
+def _main_chunk_id(runtime: SessionRuntime, question: str, chunks: List[retrieval.ScoredChunk]) -> Optional[str]:
+    """The chunk a question is really about. Only this one counts as
+    covered: marking everything retrieved made a 7-chunk unit look 80%
+    covered after two or three questions."""
+    index_of = {chunk_id: i for i, chunk_id in enumerate(runtime.chunk_ids)}
+    known = [c.chunk_id for c in chunks if c.chunk_id in index_of]
+    if not known:
+        return None
+    rows = runtime.embeddings[[index_of[chunk_id] for chunk_id in known]]
+    return known[int(np.argmax(retrieval.cosine_similarity(ingestion.embed_text(question), rows)))]
+
+
 def _publish_question(
     runtime: SessionRuntime,
     now: float,
@@ -347,11 +405,13 @@ def _publish_question(
     audience: str = "teacher",
     agent: Optional[controller.Decision] = None,
 ) -> Dict[str, Any]:
+    main_chunk_id = _main_chunk_id(runtime, question_text, top_chunks)
+    about = [main_chunk_id] if main_chunk_id else []
     fields: Dict[str, Any] = {
         "question": question_text,
         "trigger_reason": reason,
         "shown": True,
-        "topic_chunk_ids": [c.chunk_id for c in top_chunks],
+        "topic_chunk_ids": about,
         "slide_informed": slide_signal is not None,
         "audience": audience,
     }
@@ -361,7 +421,8 @@ def _publish_question(
     runtime.pacing.note_question_shown(now)
     # Every fired question updates coverage — pacing-triggered, agent-chosen
     # or force=True manual triggers alike, since all go through this path.
-    runtime.asked_chunk_ids.update(c.chunk_id for c in top_chunks)
+    runtime.asked_chunk_ids.update(about)
+    runtime.asked_questions.append(question_text)
     runtime.question_times.append(now)
     storage.save_session(runtime.session)
 
@@ -388,6 +449,7 @@ def _generate_and_publish(
     *,
     audience: str = "teacher",
     agent: Optional[controller.Decision] = None,
+    manual: bool = False,
     check_participant: bool = True,
     check_grounding: bool = False,
 ) -> Dict[str, Any]:
@@ -395,26 +457,41 @@ def _generate_and_publish(
     rules path and the agent path."""
     agent_field = {"agent": agent.as_dict()} if agent is not None else {}
 
-    top_chunks = match_topic(session_id, now)
     window_text = _recent_transcript_window(runtime, now, config.MATCH_WINDOW_SECONDS)
+    if manual and not window_text.strip():
+        # The teacher asked for a question during a long quiet spell: use
+        # what they last talked about.
+        window_text = _last_spoken(runtime)
+    top_chunks = match_topic(session_id, now, window_text)
     slide_signal = _current_slide_signal(runtime, now)
     slide_text = _slide_text(slide_signal)
 
     if not top_chunks and not window_text.strip() and not slide_text:
-        return {"triggered": False, "reason": "no_content", **agent_field}
-
-    # Previews of chunks asked about in EARLIER ticks this session —
-    # computed before this tick's own top_chunks are added.
-    asked_previews = _asked_previews(runtime)
+        return {
+            "triggered": False,
+            "reason": "no_content",
+            "message": FAILURE_MESSAGES["no_content"],
+            **agent_field,
+        }
 
     participant_marker = runtime.pacing.last_participant_at
-    question_text = question_gen.generate_question(
-        top_chunks,
-        window_text,
-        slide_text=slide_text,
-        previously_asked_previews=asked_previews,
-        audience=audience,
-    )
+    try:
+        question_text = question_gen.generate_question(
+            top_chunks,
+            window_text,
+            slide_text=slide_text,
+            previous_questions=list(runtime.asked_questions),
+            audience=audience,
+        )
+        failure = None if question_text else "no_good_question"
+    except question_gen.QuestionUnavailable as exc:
+        question_text, failure = "", "llm_unavailable"
+        log.warning("%s", exc)
+    if failure:
+        runtime.last_failed_at = now
+        session_log.log_event(runtime.session, "question_skipped", reason=failure)
+        storage.save_session(runtime.session)
+        return {"triggered": False, "reason": failure, "message": FAILURE_MESSAGES[failure], **agent_field}
 
     # Human priority, part 2: generation takes seconds. If a student
     # started speaking meanwhile, drop the question rather than talk over
@@ -490,6 +567,9 @@ def _rules_tick(runtime: SessionRuntime, session_id: str, now: float, force: boo
     decision = runtime.pacing.check(now)
     if not (decision.triggered or force):
         return {"triggered": False}
+    if not force and runtime.last_failed_at is not None:
+        if now - runtime.last_failed_at < config.CONTROLLER_RECONSULT_SECONDS:
+            return {"triggered": False, "reason": "recently_failed"}
 
     if not runtime.lock.acquire(blocking=False):
         return {"triggered": False}
@@ -502,7 +582,7 @@ def _rules_tick(runtime: SessionRuntime, session_id: str, now: float, force: boo
             return {"triggered": False}
 
         reason = decision.reason if decision.triggered else "manual"
-        return _generate_and_publish(runtime, session_id, now, reason, check_participant=not force)
+        return _generate_and_publish(runtime, session_id, now, reason, manual=force, check_participant=not force)
     finally:
         runtime.lock.release()
 
@@ -600,12 +680,13 @@ def _agent_tick(runtime: SessionRuntime, session_id: str, now: float) -> Dict[st
             return {"triggered": False, "agent": decision.as_dict()}
 
         if decision.action == controller.RUN_WRAP_UP:
-            runtime.agent_wrap_up_done = True
             result = _wrap_up(
                 runtime, now, max_questions=1, trigger_reason="agent:run_wrap_up", agent_reason=decision.reason
             )
+            # A failed attempt doesn't use up the session's one wrap-up.
+            runtime.agent_wrap_up_done = "reason" not in result
             if not result["generated"]:
-                return {"triggered": False, "reason": "covered", "agent": decision.as_dict()}
+                return {"triggered": False, "reason": result.get("reason", "covered"), "agent": decision.as_dict()}
             runtime.pacing.note_question_shown(now)
             question = result["questions"][0]
             return {
@@ -704,13 +785,22 @@ def _wrap_up(
     )
 
     questions: List[Dict[str, Any]] = []
+    problem: Optional[str] = None
     for chunk in picked:
-        question_text = question_gen.generate_question(
-            [chunk],
-            full_transcript,
-            previously_asked_previews=_asked_previews(runtime),
-            wrap_up=True,
-        )
+        try:
+            question_text = question_gen.generate_question(
+                [chunk],
+                full_transcript,
+                previous_questions=list(runtime.asked_questions),
+                wrap_up=True,
+            )
+        except question_gen.QuestionUnavailable as exc:
+            log.warning("%s", exc)
+            problem = "llm_unavailable"
+            break
+        if not question_text:
+            problem = "no_good_question"
+            continue
         fields: Dict[str, Any] = {
             "question": question_text,
             "trigger_reason": trigger_reason,
@@ -724,6 +814,7 @@ def _wrap_up(
             fields["agent_reason"] = agent_reason
         event = session_log.log_event(runtime.session, "question_generated", **fields)
         runtime.asked_chunk_ids.add(chunk.chunk_id)
+        runtime.asked_questions.append(question_text)
         runtime.question_times.append(now)
         questions.append(
             {
@@ -735,6 +826,14 @@ def _wrap_up(
         )
 
     storage.save_session(runtime.session)
+
+    if not questions and problem:
+        return {
+            "generated": False,
+            "coverage_ratio": coverage_ratio,
+            "reason": problem,
+            "message": FAILURE_MESSAGES[problem],
+        }
 
     return {
         "generated": True,
