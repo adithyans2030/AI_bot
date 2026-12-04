@@ -87,6 +87,9 @@ def test_parse_matches_questions_to_their_facts_and_drops_follow_ups():
         ("Is it elastic there? Or is it inelastic at the top?", "several_questions"),
         ("According to the notes, why does total revenue fall?", "mentions_source"),
         ("What did the teacher mean by unit elastic demand?", "mentions_source"),
+        ("Why does a balanced tree give log n search, even though it's not explicitly mentioned in the explanation?", "mentions_source"),
+        ("Why does a balanced tree give log n search, even though it doesn't always make sense?", "mentions_source"),
+        ("Which keys get mentioned first when we walk the tree in order?", None),
     ],
 )
 def test_form_checks(text, problem):

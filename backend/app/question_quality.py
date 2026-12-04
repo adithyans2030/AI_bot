@@ -25,7 +25,11 @@ from . import config, ingestion, retrieval
 # Phrases that give away the prompt, or aren't something to say in class.
 _META = re.compile(
     r"\b(?:the|these|your|our|provided|given) (?:unit |course |study )?(?:notes?|materials?|transcript|passage|text|facts?)\b"
-    r"|\bas an ai\b|\bfact \d\b|\bthe teacher\b",
+    r"|\bas an ai\b|\bfact \d\b|\bthe teacher\b"
+    # Tails that talk about the prompt: "...even though it's not explicitly
+    # mentioned in the explanation?"
+    r"|\b(?:explicitly|not|never|wasn'?t|isn'?t) (?:been )?mentioned\b|\bthe explanation\b"
+    r"|\bdoesn'?t always make sense\b",
     re.IGNORECASE,
 )
 # Labels small models put in front: "1.", "- ", "**2:**", "Question 2:"

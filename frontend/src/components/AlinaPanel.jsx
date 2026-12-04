@@ -38,8 +38,16 @@ function plainError(err) {
   return match ? match[1].replace(/\\"/g, '"') : err.message;
 }
 
+// Without a Moodle sign-in (local development) the course can be given in
+// the address, e.g. /app?course=2, to use that Moodle course's notes. With
+// sign-in on, the signed-in course always wins and the backend refuses others.
+function courseFromAddress() {
+  const id = new URLSearchParams(window.location.search).get("course");
+  return id && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : null;
+}
+
 export default function AlinaPanel({ auth, units, selectedUnitId, browserSessionRunning }) {
-  const courseId = (auth && auth.course_id) || "local";
+  const courseId = (auth && auth.course_id) || courseFromAddress() || "local";
 
   const [page, setPage] = useState(null); // the course page: settings, provider, ...
   const [meeting, setMeeting] = useState(null);
@@ -98,7 +106,7 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
   // the unit picked in the workspace, then the first saved unit.
   const notesChoice =
     source ||
-    (page && page.moodle_configured ? FROM_MOODLE : "") ||
+    (page && page.moodle_configured && courseId !== "local" ? FROM_MOODLE : "") ||
     selectedUnitId ||
     (units.length ? units[0].id : "");
 
@@ -196,7 +204,9 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
             <div>
               <label htmlFor="alina-notes">Notes</label>
               <select id="alina-notes" value={notesChoice} onChange={(e) => setSource(e.target.value)}>
-                {page.moodle_configured && <option value={FROM_MOODLE}>From the Moodle course page</option>}
+                {page.moodle_configured && courseId !== "local" && (
+                  <option value={FROM_MOODLE}>From the Moodle course page (course {courseId})</option>
+                )}
                 {!page.moodle_configured && units.length === 0 && <option value="">Save a unit below first</option>}
                 {units.map((u) => (
                   <option key={u.id} value={u.id}>
