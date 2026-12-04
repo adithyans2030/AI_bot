@@ -37,7 +37,8 @@ def server(monkeypatch, tmp_path):
     settings = {
         "MEETING_BOT_PROVIDER": "attendee", "AGENT_RUNNER_ENABLED": False, "CONTROLLER_MODE": "agent",
         "BOT_WEBHOOK_TOKEN": "hook-secret", "ALINA_NAME": ALINA, "ALINA_INTRO_IS_CUSTOM": False,
-        "TOOL_BASE_URL": "https://tool.example.edu", "AUTH_REQUIRED": False,
+        "TOOL_BASE_URL": "https://tool.example.edu", "BOT_WEBHOOK_BASE_URL": "https://tool.example.edu",
+        "AUTH_REQUIRED": False,
         "MIN_SECONDS_BETWEEN_QUESTIONS": 0, "CONTROLLER_MIN_SILENCE_SECONDS": 0, "CONTROLLER_RECONSULT_SECONDS": 0,
     }
     for key, value in settings.items():

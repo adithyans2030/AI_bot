@@ -122,7 +122,7 @@ def webhook_token() -> str:
 
 
 def webhook_url() -> str:
-    return f"{config.TOOL_BASE_URL}/bot/webhook?token={webhook_token()}"
+    return f"{config.BOT_WEBHOOK_BASE_URL}/bot/webhook?token={webhook_token()}"
 
 
 def public_view(record: Dict[str, Any]) -> Dict[str, Any]:
@@ -461,6 +461,12 @@ def handle_event(payload: Dict[str, Any]) -> Dict[str, Any]:
     """An event from the meeting bot (POST /bot/webhook)."""
     attendee = config.MEETING_BOT_PROVIDER == "attendee"
     event = attendee_bot.parse_event(payload) if attendee else meeting_bot.parse_event(payload)
+    return deliver_event(event)
+
+
+def deliver_event(event: BotEvent) -> Dict[str, Any]:
+    """An event about a meeting, already parsed: from handle_event, or
+    straight from a bot running in this process (browser_bot)."""
     with _lock:
         meeting_id = BOT_INDEX.get(event.bot_id or "")
         runtime = ACTIVE.get(meeting_id) if meeting_id else None

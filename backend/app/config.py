@@ -211,7 +211,28 @@ ALINA_INTRO_MESSAGE_ATTENDEE = (
 #                through POST /lms/meetings/{id}/simulate).
 #   "recall":    Recall.ai joins the real Google Meet (needs RECALL_API_KEY).
 #   "attendee":  a self-hosted Attendee server joins it (needs ATTENDEE_*).
+#   "browser":   Chrome on this computer joins it, signed in to Alina's own
+#                Google account (browser_bot.py; needs Playwright).
 MEETING_BOT_PROVIDER = os.environ.get("MEETING_BOT_PROVIDER", "simulated").strip().lower()
+# --- The "browser" provider ---
+# Chrome profile signed in to Alina's Google account. Outside the project
+# (and outside OneDrive) on purpose: it holds the account's sign-in cookies.
+# Sign in once with:  python -m app.browser_bot login
+BROWSER_BOT_PROFILE_DIR = Path(
+    os.environ.get("BROWSER_BOT_PROFILE_DIR")
+    or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "AICohost" / "alina-chrome"
+)
+# Which browser: "chrome" (installed Google Chrome) or "msedge".
+BROWSER_BOT_CHANNEL = os.environ.get("BROWSER_BOT_CHANNEL", "chrome").strip()
+# Give up if nobody admits Alina within this long.
+BROWSER_BOT_ADMIT_TIMEOUT_SECONDS = float(os.environ.get("BROWSER_BOT_ADMIT_TIMEOUT_SECONDS", "600"))
+# Alina says her questions out loud (Windows' built-in text-to-speech, on
+# this computer), as well as posting them in the chat.
+BROWSER_BOT_SPEAK = _env_bool("BROWSER_BOT_SPEAK", True)
+BROWSER_BOT_VOICE = os.environ.get("BROWSER_BOT_VOICE", "Microsoft Zira Desktop").strip()
+# Development only: lets a developer inspect Alina's Chrome on this port
+# (localhost). Leave empty normally.
+BROWSER_BOT_DEBUG_PORT = os.environ.get("BROWSER_BOT_DEBUG_PORT", "").strip()
 RECALL_API_KEY = os.environ.get("RECALL_API_KEY", "")
 # Recall region your API key belongs to: us-west-2, us-east-1, eu-central-1, ap-northeast-1.
 RECALL_REGION = os.environ.get("RECALL_REGION", "us-west-2")
@@ -235,6 +256,10 @@ CHAT_CONFIRM_SECONDS = float(os.environ.get("CHAT_CONFIRM_SECONDS", "20"))
 # Shared secret in the webhook URL Recall calls (?token=...). Generated
 # under data/lti/ if left empty.
 BOT_WEBHOOK_TOKEN = os.environ.get("BOT_WEBHOOK_TOKEN", "")
+# Where the meeting bot sends its events, if not TOOL_BASE_URL. For a local
+# Attendee in Docker this is http://host.docker.internal:8000, because
+# "localhost" inside its containers is the container itself.
+BOT_WEBHOOK_BASE_URL = os.environ.get("BOT_WEBHOOK_BASE_URL", "").strip().rstrip("/") or TOOL_BASE_URL
 # Only meeting links on these hosts are accepted.
 ALLOWED_MEETING_HOSTS = [
     h.strip().lower() for h in os.environ.get("ALLOWED_MEETING_HOSTS", "meet.google.com").split(",") if h.strip()

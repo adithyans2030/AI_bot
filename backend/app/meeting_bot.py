@@ -135,6 +135,10 @@ def _build(name: str):
             use_login=config.ATTENDEE_USE_LOGIN,
             login_group=config.ATTENDEE_LOGIN_GROUP,
         )
+    if name == "browser":
+        from .browser_bot import BrowserBotProvider
+
+        return BrowserBotProvider()
     if name == "simulated":
         return SimulatedBotProvider()
     raise BotProviderError(f"Unknown MEETING_BOT_PROVIDER: {name}")
