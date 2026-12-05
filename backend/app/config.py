@@ -273,3 +273,24 @@ AGENT_RUNNER_ENABLED = _env_bool("AGENT_RUNNER_ENABLED", True)
 # Always use this label for the AI in UI copy, prompts, and logs. Never
 # "Student", never a human name.
 AI_LABEL = "AI Co-host (assistant, not a student)"
+
+# --- Alina's autopilot (autopilot.py): joins classes with nobody clicking Start ---
+AUTOPILOT_ENABLED = _env_bool("AUTOPILOT_ENABLED", False)
+# Alina's Google Calendar, as its "Secret address in iCal format" (Calendar
+# settings > the calendar > Integrate calendar). A secret: keep it in .env.
+ALINA_CALENDAR_ICS_URL = os.environ.get("ALINA_CALENDAR_ICS_URL", "").strip()
+# Course for calendar events that name none (no "[course 2]" tag or keyword).
+AUTOPILOT_DEFAULT_COURSE = os.environ.get("AUTOPILOT_DEFAULT_COURSE", "").strip()
+# Time zone of course timetables, e.g. Asia/Kolkata (default: this computer's).
+AUTOPILOT_TIMEZONE = os.environ.get("AUTOPILOT_TIMEZONE", "").strip()
+AUTOPILOT_POLL_SECONDS = float(os.environ.get("AUTOPILOT_POLL_SECONDS", "30"))
+AUTOPILOT_CALENDAR_REFRESH_SECONDS = float(os.environ.get("AUTOPILOT_CALENDAR_REFRESH_SECONDS", "120"))
+# She asks to join this long before a class starts.
+AUTOPILOT_JOIN_EARLY_SECONDS = float(os.environ.get("AUTOPILOT_JOIN_EARLY_SECONDS", "60"))
+# If she couldn't get in, she tries again this much later, this many times.
+AUTOPILOT_RETRY_SECONDS = float(os.environ.get("AUTOPILOT_RETRY_SECONDS", "120"))
+AUTOPILOT_MAX_ATTEMPTS = int(os.environ.get("AUTOPILOT_MAX_ATTEMPTS", "3"))
+# She leaves this long after the class's scheduled end, if still there.
+AUTOPILOT_LEAVE_AFTER_END_MINUTES = float(os.environ.get("AUTOPILOT_LEAVE_AFTER_END_MINUTES", "5"))
+# She leaves a call once she has been the only one in it for this long.
+BROWSER_BOT_LEAVE_WHEN_ALONE_SECONDS = float(os.environ.get("BROWSER_BOT_LEAVE_WHEN_ALONE_SECONDS", "120"))

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import alina, auth, config, ingestion, lms_routes, lti, session_manager, storage
+from . import alina, auth, autopilot, config, ingestion, lms_routes, lti, session_manager, storage
 from .auth import User, optional_user, require_teacher
 
 app = FastAPI(title="Doubt-Clearing AI Co-host", version="0.3.0")
@@ -34,6 +34,13 @@ def recover_meetings():
     """Meetings cut off by a restart: their bot leaves and its class data is
     deleted (Attendee only)."""
     alina.recover_meetings()
+
+
+@app.on_event("startup")
+def start_autopilot():
+    """Alina joins scheduled classes by herself (AUTOPILOT_ENABLED)."""
+    if config.AUTOPILOT_ENABLED:
+        autopilot.AUTOPILOT.start()
 
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"

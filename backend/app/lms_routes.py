@@ -10,12 +10,12 @@ the course id from sign-in is the same id the Moodle web services use.
 """
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import alina, auth, config, course_sync, storage
+from . import alina, auth, autopilot, config, course_sync, storage
 from .auth import User, require_teacher
 from .moodle import MoodleError
 
@@ -28,6 +28,11 @@ class CourseSettingsRequest(BaseModel):
     # Meet display names of the course's teachers, if the host flag isn't
     # enough to tell them apart (e.g. a co-teacher who isn't the host).
     teacher_names: Optional[List[str]] = None
+    # Autopilot: the course's weekly classes, e.g.
+    # [{"day": "mon", "start": "10:00", "minutes": 60}] (needs meet_url) ...
+    timetable: Optional[List[Dict[str, Any]]] = Field(default=None, max_length=30)
+    # ... and words that mark this course's events in Alina's calendar.
+    calendar_keywords: Optional[List[str]] = Field(default=None, max_length=10)
 
 
 class StartMeetingRequest(BaseModel):
@@ -54,7 +59,13 @@ def _course(course_id: str, user: User) -> str:
 
 def _meeting(meeting_id: str, user: User) -> dict:
     record = alina.get_meeting(meeting_id)
-    if record is None or not auth.can_see_session(user, record):
+    # A class Alina joined by herself (autopilot) belongs to its course's
+    # teachers rather than to whoever started it.
+    joined_alone = record is not None and record.get("started_by") == "autopilot"
+    visible = record is not None and (
+        auth.can_see_session(user, record) or (joined_alone and user.course_id == record["course_id"])
+    )
+    if not visible:
         raise HTTPException(404, "Meeting not found")
     return record
 
@@ -92,8 +103,24 @@ def update_course_settings(course_id: str, req: CourseSettingsRequest, user: Use
         settings["class_minutes"] = req.class_minutes
     if req.teacher_names is not None:
         settings["teacher_names"] = [n.strip() for n in req.teacher_names if n.strip()]
+    if req.timetable is not None:
+        try:
+            settings["timetable"] = autopilot.parse_timetable(req.timetable)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc))
+        if settings["timetable"] and not settings.get("meet_url"):
+            raise HTTPException(400, "Save the course's Google Meet link too: Alina joins the timetable's classes there.")
+    if req.calendar_keywords is not None:
+        settings["calendar_keywords"] = [k.strip()[:60] for k in req.calendar_keywords if k.strip()]
     storage.save_course_settings(course_id, settings)
     return settings
+
+
+@router.get("/lms/autopilot")
+def autopilot_overview(user: User = Depends(require_teacher)):
+    """The classes Alina will join by herself in the next 7 days (a signed-in
+    teacher sees only their own course's)."""
+    return autopilot.AUTOPILOT.overview(course_id=user.course_id if user.authenticated else None)
 
 
 @router.post("/lms/courses/{course_id}/sync")

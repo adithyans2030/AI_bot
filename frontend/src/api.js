@@ -35,6 +35,7 @@ async function request(path, options = {}) {
 
 const post = (path, body) => request(path, { method: "POST", body: JSON.stringify(body ?? {}) });
 const get = (path) => request(path);
+const put = (path, body) => request(path, { method: "PUT", body: JSON.stringify(body ?? {}) });
 
 export const api = {
   me: () => get("/auth/me"),
@@ -62,6 +63,9 @@ export const api = {
   meetingStatus: (meetingId) => get(`/lms/meetings/${meetingId}`),
   stopMeeting: (meetingId) => post(`/lms/meetings/${meetingId}/stop`),
   askNow: (meetingId) => post(`/lms/meetings/${meetingId}/ask`),
+  saveCourseSettings: (courseId, settings) => put(`/lms/courses/${courseId}/settings`, settings),
+  // Classes Alina will join by herself (autopilot).
+  autopilot: () => get("/lms/autopilot"),
   // Practice class only (MEETING_BOT_PROVIDER=simulated).
   simulateSpeech: (meetingId, speaker, text) => post(`/lms/meetings/${meetingId}/simulate`, { speaker, text }),
 };

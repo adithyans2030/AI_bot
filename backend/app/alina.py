@@ -154,6 +154,11 @@ def active_meeting_for_course(course_id: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def live_meetings() -> List[Dict[str, Any]]:
+    with _lock:
+        return [r.record for r in ACTIVE.values() if r.record["status"] in LIVE_STATUSES]
+
+
 def get_meeting(meeting_id: str) -> Optional[Dict[str, Any]]:
     with _lock:
         runtime = ACTIVE.get(meeting_id)
@@ -175,6 +180,8 @@ def start_meeting(
     course_name: Optional[str] = None,
     moodle_client: Optional[MoodleClient] = None,
     unit_id: Optional[str] = None,
+    started_by: str = "teacher",
+    class_ends_at: Optional[float] = None,
 ) -> Dict[str, Any]:
     """The course page's "Start meeting": Alina gets the notes from Moodle
     (or from the saved unit `unit_id`, if given) and joins the class.
@@ -237,6 +244,9 @@ def start_meeting(
         "status": "in_call" if provider.name == "simulated" else "joining",
         "started_at": time.time(),
         "ended_at": None,
+        # "teacher" (Start button) or "autopilot" (joined by herself).
+        "started_by": started_by,
+        "class_ends_at": class_ends_at,
         "notes": {k: notes.get(k) for k in ("unit_id", "chunks", "changed", "warning") if k in notes}
         | {"materials": len(notes.get("materials", [])), "skipped": len(notes.get("skipped", []))},
         "questions": [],

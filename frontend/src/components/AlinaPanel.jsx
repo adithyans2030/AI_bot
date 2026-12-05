@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import { ALINA_POLL_MS } from "../config.js";
+import AutopilotPanel from "./AutopilotPanel.jsx";
 import "./AlinaPanel.css";
 
 // Alina joins a class as a clearly labelled AI participant. With
-// MEETING_BOT_PROVIDER=recall she joins a real Google Meet; with "simulated"
+// MEETING_BOT_PROVIDER=browser (or recall/attendee) she joins a real Google Meet; with "simulated"
 // (the local default) the panel becomes a practice class: you type what the
 // teacher says and she reacts exactly as she would in a real one.
 
@@ -245,6 +246,9 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
             </button>
             {browserSessionRunning && <span className="status-line">End the running session first.</span>}
           </div>
+          {!practice && (
+            <AutopilotPanel courseId={courseId} settings={page.settings} meetUrl={meetUrl} onSaved={loadPage} />
+          )}
         </>
       )}
 

@@ -518,7 +518,8 @@ class BrowserBot(threading.Thread):
 
         tracker = CaptionTracker(self.bot_id, self._is_host)
         gone_since: Optional[float] = None
-        last_captions_check = time.time()
+        alone_since: Optional[float] = None
+        last_captions_check = last_count_check = time.time()
         while True:
             self._commands()
             now = time.time()
@@ -531,6 +532,20 @@ class BrowserBot(threading.Thread):
                     self._read_people()
             for event in tracker.update(readings or [], now):
                 _deliver(event)
+
+            # Everyone else has gone (the teacher left without ending the call).
+            if now - last_count_check >= 10:
+                last_count_check = now
+                count = self._participant_count()
+                if count == 1:
+                    alone_since = alone_since or now
+                elif count is not None:
+                    alone_since = None
+                if alone_since and now - alone_since >= config.BROWSER_BOT_LEAVE_WHEN_ALONE_SECONDS:
+                    log.warning("Alina was left alone in the call, so she leaves")
+                    self.in_call = False
+                    _status(self.bot_id, "call_ended")
+                    raise _Stop()
 
             # Meet keeps a hidden "Leave call" button after the call, so only a
             # visible one counts; "Rejoin" means she is out.
@@ -619,6 +634,18 @@ class BrowserBot(threading.Thread):
             try:
                 if element.is_visible() and re.fullmatch(r"\s*\d+\s*", element.inner_text(timeout=1000)):
                     return element
+            except Exception:
+                continue
+        return None
+
+    def _participant_count(self) -> Optional[int]:
+        """The number on Meet's participant button (Alina included), or None."""
+        for element in self.page.locator(PEOPLE_COUNT).all():
+            try:
+                if element.is_visible():
+                    text = element.inner_text(timeout=1000).strip()
+                    if re.fullmatch(r"\d+", text):
+                        return int(text)
             except Exception:
                 continue
         return None

@@ -77,3 +77,27 @@
   .app-shell .alina-line { max-width: 94%; }
   .app-shell .alina-speech { flex-basis: 100%; }
 }
+
+/* Autopilot: classes Alina joins by herself. */
+.app-shell .autopilot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.app-shell .autopilot h3 { margin: 0; }
+.app-shell .autopilot-classes { display: flex; flex-direction: column; gap: 6px; }
+.app-shell .autopilot-class {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+.app-shell .autopilot-editor { display: flex; flex-direction: column; gap: 8px; }
+.app-shell .autopilot-editor input[type="number"] { width: 80px; }

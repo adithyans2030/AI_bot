@@ -19,3 +19,6 @@ httpx==0.27.2
 # Alina's own meeting bot (MEETING_BOT_PROVIDER=browser) drives the installed
 # Google Chrome; no browser download needed.
 playwright==1.65.3
+# Alina's autopilot reads her Google Calendar (iCal), incl. repeating classes
+icalendar==7.3.2
+recurring-ical-events==3.8.2
