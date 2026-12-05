@@ -21,3 +21,8 @@ export const VAD_RMS_THRESHOLD = 0.02;
 export const VAD_MIN_SPEECH_MS = 300;
 // While someone keeps talking, tell the backend at most this often.
 export const ACTIVITY_POST_THROTTLE_MS = 2000;
+
+// Mirrors backend/app/config.py WRAP_UP_WINDOW_MINUTES: the co-host may only
+// wrap up in the last this-many minutes of the class. The class clock marks
+// that stretch so the teacher sees when wrap-up becomes possible.
+export const WRAP_UP_WINDOW_MINUTES = 10;

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api.js";
 
+// The Units view: the notes the co-host and Alina ask their questions from.
 export default function UnitPanel({ units, selectedUnitId, setSelectedUnitId, reloadUnits }) {
   const [name, setName] = useState("");
   const [text, setText] = useState("");
@@ -28,42 +29,106 @@ export default function UnitPanel({ units, selectedUnitId, setSelectedUnitId, re
     }
   }
 
-  return (
-    <section className="panel" id="unit-panel">
-      <h2>Unit material</h2>
-      <label>Unit name</label>
-      <input
-        type="text"
-        placeholder="e.g. Unit 3 — Binary Search Trees"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-      />
-      <label>Notes / past questions (plain text)</label>
-      <textarea
-        rows={8}
-        placeholder="Paste the unit's notes here..."
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-      />
-      <button onClick={handleSave} disabled={saving}>
-        Save unit material
-      </button>
-      <div className="status-line">{status}</div>
+  const totalParts = units.reduce((sum, u) => sum + (u.num_chunks || 0), 0);
 
-      <span className="eyebrow">Existing units</span>
-      <div className="row">
-        <select value={selectedUnitId} onChange={(e) => setSelectedUnitId(e.target.value)}>
-          {units.length === 0 && <option disabled>(no units saved yet)</option>}
-          {units.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.name} ({u.num_chunks} chunks)
-            </option>
-          ))}
-        </select>
-        <button className="secondary" onClick={reloadUnits}>
-          Refresh
-        </button>
+  return (
+    <>
+      <header className="view-head">
+        <div>
+          <h1>Units</h1>
+          <p className="view-sub">
+            The notes the co-host and Alina ask from.{" "}
+            {units.length === 1 ? "1 unit" : `${units.length} units`} saved, {totalParts} parts in all.
+          </p>
+        </div>
+        <div className="view-actions">
+          <button className="secondary" onClick={reloadUnits}>
+            Refresh
+          </button>
+        </div>
+      </header>
+
+      <div className="grid-main">
+        <section className="card" id="unit-panel" aria-labelledby="h-saved-units">
+          <div className="card-head">
+            <h2 id="h-saved-units">Saved units</h2>
+            <span className="meta">Pick the one for the live class</span>
+          </div>
+          {units.length === 0 ? (
+            <p className="empty">No units saved yet. Add the first one with its notes.</p>
+          ) : (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Unit</th>
+                  <th scope="col" className="num">
+                    Parts
+                  </th>
+                  <th scope="col">
+                    <span className="visually-hidden">Live class</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {units.map((u) => {
+                  const inUse = u.id === selectedUnitId;
+                  return (
+                    <tr key={u.id} className={inUse ? "is-selected" : undefined}>
+                      <td className="cell-name">{u.name}</td>
+                      <td className="num">{u.num_chunks}</td>
+                      <td className="cell-action">
+                        {inUse ? (
+                          <span className="chip chip--ink">For live class</span>
+                        ) : (
+                          <button className="link" onClick={() => setSelectedUnitId(u.id)}>
+                            Use for live class
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </section>
+
+        <section className="card" aria-labelledby="h-add-unit">
+          <div className="card-head">
+            <h2 id="h-add-unit">Add unit material</h2>
+          </div>
+          <div className="field">
+            <label htmlFor="unit-name">Unit name</label>
+            <input
+              id="unit-name"
+              type="text"
+              placeholder="e.g. Unit 3 — Binary Search Trees"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="unit-notes">Notes or past questions</label>
+            <textarea
+              id="unit-notes"
+              rows={9}
+              placeholder="Paste the unit's notes as plain text…"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+          </div>
+          <div className="toolbar">
+            <button className="primary" onClick={handleSave} disabled={saving}>
+              {saving ? "Saving…" : "Save unit"}
+            </button>
+            {status && (
+              <span className="status-line" role="status">
+                {status}
+              </span>
+            )}
+          </div>
+        </section>
       </div>
-    </section>
+    </>
   );
 }

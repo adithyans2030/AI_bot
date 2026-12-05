@@ -1,8 +1,6 @@
 import { useState } from "react";
-
-function fmtTime(epochSeconds) {
-  return new Date(epochSeconds * 1000).toLocaleTimeString();
-}
+import { fmtClock } from "../course.js";
+import { IconChevron } from "./Icons.jsx";
 
 export default function NotesPanel({ session, entries, onAddNote }) {
   const [text, setText] = useState("");
@@ -16,37 +14,48 @@ export default function NotesPanel({ session, entries, onAddNote }) {
   }
 
   return (
-    <section className="panel" id="notes-panel">
-      <button className="collapsible-header" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <h2>Teacher notes (optional)</h2>
-        <span className="chevron">{open ? "–" : "+"}</span>
+    <section className="card" id="notes-panel">
+      <button className="card-head collapsible" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <h2>
+          Teacher notes <span className="h-aside">optional</span>
+        </h2>
+        <span className="chevron">
+          <IconChevron />
+        </span>
       </button>
 
       {open && (
-        <div className="collapsible-body">
-          <label htmlFor="note-input">Add a note</label>
-          <div className="row">
+        <>
+          <div className="composer">
+            <label htmlFor="note-input" className="visually-hidden">
+              Add a note
+            </label>
             <textarea
               id="note-input"
               rows={2}
-              placeholder="Brief note about what was answered..."
+              placeholder="What was answered, what to revisit…"
               value={text}
               onChange={(e) => setText(e.target.value)}
             />
             <button className="secondary" onClick={handleAdd} disabled={!session}>
-              Add note
+              Add
             </button>
           </div>
-          <div className="scroll-box">
-            {entries.length === 0 && <div className="empty-hint">No notes added.</div>}
-            {entries.map((n, i) => (
-              <div className="log-entry" key={i}>
-                <span className="ts">{fmtTime(n.timestamp)}</span>
-                {n.text}
-              </div>
-            ))}
-          </div>
-        </div>
+          {entries.length === 0 ? (
+            <p className="empty">No notes yet. They go into the session report.</p>
+          ) : (
+            <ol className="feed-list">
+              {entries.map((n, i) => (
+                <li key={i}>
+                  <span className="feed-time num">{fmtClock(n.timestamp)}</span>
+                  <div className="feed-body">
+                    <p>{n.text}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </>
       )}
     </section>
   );

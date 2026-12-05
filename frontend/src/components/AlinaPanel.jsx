@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import { ALINA_POLL_MS } from "../config.js";
-import AutopilotPanel from "./AutopilotPanel.jsx";
+import { courseIdFor, fmtTime, plainError } from "../course.js";
 import "./AlinaPanel.css";
 
 // Alina joins a class as a clearly labelled AI participant. With
@@ -29,26 +29,8 @@ const ACTION_LABELS = {
   run_wrap_up: "Wrapping up",
 };
 
-function fmtTime(epochSeconds) {
-  return new Date(epochSeconds * 1000).toLocaleTimeString();
-}
-
-// "400 Bad Request: {"detail":"..."}" -> the detail alone.
-function plainError(err) {
-  const match = err.message.match(/"detail"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-  return match ? match[1].replace(/\\"/g, '"') : err.message;
-}
-
-// Without a Moodle sign-in (local development) the course can be given in
-// the address, e.g. /app?course=2, to use that Moodle course's notes. With
-// sign-in on, the signed-in course always wins and the backend refuses others.
-function courseFromAddress() {
-  const id = new URLSearchParams(window.location.search).get("course");
-  return id && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : null;
-}
-
-export default function AlinaPanel({ auth, units, selectedUnitId, browserSessionRunning }) {
-  const courseId = (auth && auth.course_id) || courseFromAddress() || "local";
+export default function AlinaPanel({ auth, units, selectedUnitId, browserSessionRunning, onLiveChange, refreshKey }) {
+  const courseId = courseIdFor(auth);
 
   const [page, setPage] = useState(null); // the course page: settings, provider, ...
   const [meeting, setMeeting] = useState(null);
@@ -64,6 +46,10 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
   const practice = page && page.meeting_bot_provider === "simulated";
   const live = !!meeting && LIVE.includes(meeting.status);
   const meetingId = live ? meeting.id : null;
+
+  useEffect(() => {
+    if (onLiveChange) onLiveChange(live);
+  }, [live, onLiveChange]);
 
   // The course page also says whether Alina is already in a class, so a
   // page refresh picks the running class up again.
@@ -83,7 +69,7 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
   useEffect(() => {
     if (auth) loadPage();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [auth, courseId]);
+  }, [auth, courseId, refreshKey]);
 
   useEffect(() => {
     if (!meetingId) return undefined;
@@ -170,179 +156,210 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
 
   const decision = meeting && meeting.last_decision;
   const missingLink = page && !practice && !meetUrl.trim();
+  const alinaName = (meeting && meeting.alina_name) || (page && page.alina_name) || "Alina";
+
+  let startBlocker = "";
+  if (browserSessionRunning) startBlocker = "End the live class session first.";
+  else if (!notesChoice) startBlocker = "Save a unit first, on the Units view.";
+  else if (missingLink) startBlocker = "Paste the class's Google Meet link.";
+
+  const statusText = meeting
+    ? meeting.paused && live
+      ? "In the class, paused"
+      : STATUS_LABELS[meeting.status] || meeting.status
+    : "Not in a class";
 
   return (
-    <section className="panel alina-panel" id="alina-panel" aria-label="Alina, AI student">
-      <div className="alina-head">
-        <h2>{(page && page.alina_name) || "Alina (AI student)"}</h2>
-        {meeting && (
-          <span className={`status-pill ${meeting.status === "in_call" ? "listening" : ""}`} role="status">
-            {meeting.status === "in_call" && <span className="pulse-dot" />}
-            {meeting.paused && live ? "In the class, paused" : STATUS_LABELS[meeting.status] || meeting.status}
+    <>
+      <header className="view-head">
+        <div>
+          <h1>{practice ? "Practice class with Alina" : "Alina in Google Meet"}</h1>
+          <p className="view-sub">
+            {practice
+              ? "No real meeting is joined. Type what the teacher says and Alina listens, decides and asks, as in a real class."
+              : `${alinaName} joins your Meet as a labelled AI participant and asks questions in the meeting chat.`}
+          </p>
+        </div>
+        <div className="view-actions">
+          <span className={`status-pill${meeting && meeting.status === "in_call" && !meeting.paused ? " is-live" : ""}`} role="status">
+            {meeting && meeting.status === "in_call" && !meeting.paused && <span className="state-dot" aria-hidden="true" />}
+            {statusText}
           </span>
-        )}
-      </div>
+        </div>
+      </header>
 
       {error && (
-        <div className="alina-error" role="alert">
-          {error}
+        <div className="alert" role="alert">
+          <span>{error}</span>
           {!page && (
-            <button className="secondary" onClick={loadPage}>
+            <button className="secondary small" onClick={loadPage}>
               Try again
             </button>
           )}
         </div>
       )}
 
-      {page && !live && (
-        <>
-          <p className="muted">
-            {practice
-              ? "Practice class: no real meeting is joined. Type what the teacher says and Alina listens, decides and asks, as in a real class."
-              : "Alina joins your Google Meet as a labelled AI participant, listens to the teacher and asks questions in the meeting chat."}
-          </p>
-          <div className="alina-form">
-            <div>
-              <label htmlFor="alina-notes">Notes</label>
-              <select id="alina-notes" value={notesChoice} onChange={(e) => setSource(e.target.value)}>
-                {page.moodle_configured && courseId !== "local" && (
-                  <option value={FROM_MOODLE}>From the Moodle course page (course {courseId})</option>
-                )}
-                {!page.moodle_configured && units.length === 0 && <option value="">Save a unit below first</option>}
-                {units.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} ({u.num_chunks} parts)
-                  </option>
-                ))}
-              </select>
-            </div>
-            {!practice && (
-              <div>
-                <label htmlFor="alina-link">Google Meet link</label>
-                <input
-                  id="alina-link"
-                  type="text"
-                  placeholder="https://meet.google.com/..."
-                  value={meetUrl}
-                  onChange={(e) => setMeetUrl(e.target.value)}
-                />
-              </div>
-            )}
-            <div>
-              <label htmlFor="alina-minutes">Class length (minutes)</label>
-              <input
-                id="alina-minutes"
-                type="number"
-                min={10}
-                max={300}
-                value={minutes}
-                onChange={(e) => setMinutes(e.target.value)}
-              />
-            </div>
+      <div className="grid-main grid-main--stretch">
+        <section className="card chat-card grow" id="alina-panel" aria-labelledby="h-chat">
+          <div className="card-head">
+            <h2 id="h-chat">{practice ? "Practice class" : "Meeting chat"}</h2>
+            <span className="meta">
+              {meeting ? `${meeting.questions.length} question${meeting.questions.length === 1 ? "" : "s"} from ${alinaName}` : ""}
+            </span>
           </div>
-          <div className="row">
-            <button onClick={start} disabled={!!busy || !notesChoice || missingLink || browserSessionRunning}>
-              {busy === "start" ? "Starting…" : practice ? "Start practice class" : "Start meeting with Alina"}
-            </button>
-            {browserSessionRunning && <span className="status-line">End the running session first.</span>}
-          </div>
-          {!practice && (
-            <AutopilotPanel courseId={courseId} settings={page.settings} meetUrl={meetUrl} onSaved={loadPage} />
-          )}
-        </>
-      )}
 
-      {meeting && (
-        <>
-          <div className="scroll-box alina-feed" ref={feedRef} aria-live="polite">
-            {feed.length === 0 && (
-              <div className="empty-hint">
+          <div className={`log alina-feed${live ? " is-live" : ""}`} ref={feedRef} aria-live="polite">
+            {feed.length === 0 ? (
+              <p className="empty">
                 {live && practice
                   ? "Type something the teacher would say, below. Alina waits for a pause before asking."
-                  : "No questions from Alina yet."}
-              </div>
-            )}
-            {feed.map((item, i) => (
-              <div className={`alina-line alina-line--${item.who}`} key={i}>
-                <span className="alina-who">
-                  {item.who === "alina" ? meeting.alina_name : item.who === "teacher" ? "Teacher" : "Student"}
-                  <span className="ts">{fmtTime(item.timestamp)}</span>
-                </span>
-                <span>{item.text}</span>
-                {item.who === "alina" && (
-                  <span className="status-line">
-                    {item.audience === "class" ? "To the class. " : ""}
-                    {item.why ? `Why now: ${item.why}` : "You asked for this one."}
-                    {item.delivered === false ? ` Not delivered: ${item.error}` : ""}
+                  : live
+                    ? `No questions from ${alinaName} yet.`
+                    : `${alinaName}'s questions appear here once she is in a class.`}
+              </p>
+            ) : (
+              feed.map((item, i) => (
+                <div className={`bubble bubble--${item.who}`} key={i}>
+                  <span className="bubble-who">
+                    {item.who === "alina" ? alinaName : item.who === "teacher" ? "Teacher" : "Student"}
+                    <span className="feed-time num">{fmtTime(item.timestamp)}</span>
                   </span>
-                )}
-              </div>
-            ))}
+                  <span>{item.text}</span>
+                  {item.who === "alina" && (
+                    <span className="meta">
+                      {item.audience === "class" ? "To the class. " : ""}
+                      {item.why ? `Why now: ${item.why}` : "You asked for this one."}
+                      {item.delivered === false ? ` Not delivered: ${item.error}` : ""}
+                    </span>
+                  )}
+                </div>
+              ))
+            )}
           </div>
 
-          {live && (
-            <>
-              <div className="status-line" role="status">
-                {busy === "ask"
-                  ? "Alina is thinking of a question…"
-                  : meeting.notice ||
-                    (decision
-                      ? `${ACTION_LABELS[decision.action] || decision.action}: ${decision.reason}`
-                      : "Listening and waiting for a good moment.")}
-              </div>
-
-              {practice && (
-                <form
-                  className="row"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    speak("teacher");
-                  }}
-                >
-                  <input
-                    type="text"
-                    className="alina-speech"
-                    aria-label="What the teacher says"
-                    placeholder="What the teacher says…"
-                    value={speech}
-                    onChange={(e) => setSpeech(e.target.value)}
-                  />
-                  <button type="submit" disabled={!!busy || !speech.trim()}>
-                    Say as teacher
-                  </button>
-                  <button type="button" className="secondary" onClick={() => speak("student")} disabled={!!busy}>
-                    A student speaks
-                  </button>
-                </form>
-              )}
-
-              <div className="row">
-                <button onClick={askNow} disabled={!!busy || meeting.status !== "in_call"}>
-                  {busy === "ask" ? "Thinking…" : "Ask now"}
-                </button>
-                <button className="secondary" onClick={togglePause} disabled={!!busy}>
-                  {meeting.paused ? "Resume Alina" : "Pause Alina"}
-                </button>
-                <button className="secondary" onClick={stop} disabled={!!busy}>
-                  {busy === "stop" ? "Leaving…" : "Stop Alina"}
-                </button>
-              </div>
-            </>
+          {live && practice && (
+            <form
+              className="composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                speak("teacher");
+              }}
+            >
+              <input
+                type="text"
+                aria-label="What the teacher says"
+                placeholder="What the teacher says…"
+                value={speech}
+                onChange={(e) => setSpeech(e.target.value)}
+              />
+              <button type="submit" className="primary" disabled={!!busy || !speech.trim()}>
+                Say as teacher
+              </button>
+              <button type="button" className="secondary" onClick={() => speak("student")} disabled={!!busy}>
+                A student speaks
+              </button>
+            </form>
           )}
 
-          {meeting.notes && meeting.notes.warning && <div className="status-line">{meeting.notes.warning}</div>}
-          {meeting.error && <div className="alina-error">{meeting.error}</div>}
-          {!live && meeting.report && (
-            <div className="status-line">
-              Class ended after {Math.round(meeting.report.duration_minutes)} min. Alina asked {meeting.report.questions}{" "}
-              question{meeting.report.questions === 1 ? "" : "s"}, covering {meeting.report.topics_covered} of{" "}
-              {meeting.report.topics_total} parts of the notes.
+          <p className="meta">AI assistant · not a student · students&apos; words are never kept</p>
+        </section>
+
+        {live ? (
+          <section className="card" aria-labelledby="h-alina-now">
+            <div className="card-head">
+              <h2 id="h-alina-now">{alinaName} now</h2>
             </div>
-          )}
-        </>
-      )}
+            <p className="agent-line" role="status">
+              {busy === "ask"
+                ? `${alinaName} is thinking of a question…`
+                : meeting.notice ||
+                  (decision
+                    ? `${ACTION_LABELS[decision.action] || decision.action}: ${decision.reason}`
+                    : "Listening and waiting for a good moment.")}
+            </p>
+            <div className="toolbar">
+              <button className="primary" onClick={askNow} disabled={!!busy || meeting.status !== "in_call"}>
+                {busy === "ask" ? "Thinking…" : "Ask now"}
+              </button>
+              <button className="secondary" onClick={togglePause} disabled={!!busy}>
+                {meeting.paused ? `Resume ${alinaName}` : `Pause ${alinaName}`}
+              </button>
+              <button className="secondary" onClick={stop} disabled={!!busy}>
+                {busy === "stop" ? "Leaving…" : "Leave the class"}
+              </button>
+            </div>
+            {meeting.notes && meeting.notes.warning && <p className="status-line">{meeting.notes.warning}</p>}
+            {meeting.error && <div className="alert">{meeting.error}</div>}
+          </section>
+        ) : (
+          <section className="card" aria-labelledby="h-alina-start">
+            <div className="card-head">
+              <h2 id="h-alina-start">{practice ? "Start a practice class" : "Send Alina to a class"}</h2>
+            </div>
 
-      <div className="ai-disclaimer">AI assistant · not a student · students' words are never kept</div>
-    </section>
+            {meeting && meeting.report && (
+              <p className="last-class">
+                Last class: {Math.round(meeting.report.duration_minutes)} min, {meeting.report.questions} question
+                {meeting.report.questions === 1 ? "" : "s"}, {meeting.report.topics_covered} of{" "}
+                {meeting.report.topics_total} parts of the notes covered.
+              </p>
+            )}
+            {meeting && meeting.error && <div className="alert">{meeting.error}</div>}
+
+            {page && (
+              <>
+                <div className="field">
+                  <label htmlFor="alina-notes">Notes</label>
+                  <select id="alina-notes" value={notesChoice} onChange={(e) => setSource(e.target.value)}>
+                    {page.moodle_configured && courseId !== "local" && (
+                      <option value={FROM_MOODLE}>From the Moodle course page (course {courseId})</option>
+                    )}
+                    {!page.moodle_configured && units.length === 0 && <option value="">Save a unit first</option>}
+                    {units.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} ({u.num_chunks} parts)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {!practice && (
+                  <div className="field">
+                    <label htmlFor="alina-link">Google Meet link</label>
+                    <input
+                      id="alina-link"
+                      type="text"
+                      placeholder="https://meet.google.com/…"
+                      value={meetUrl}
+                      onChange={(e) => setMeetUrl(e.target.value)}
+                    />
+                  </div>
+                )}
+                <div className="field field--narrow">
+                  <label htmlFor="alina-minutes">Class length</label>
+                  <div className="input-suffix">
+                    <input
+                      id="alina-minutes"
+                      type="number"
+                      min={10}
+                      max={300}
+                      value={minutes}
+                      onChange={(e) => setMinutes(e.target.value)}
+                    />
+                    <span aria-hidden="true">min</span>
+                  </div>
+                </div>
+                <div className="toolbar">
+                  <button className="primary" onClick={start} disabled={!!busy || !!startBlocker}>
+                    {busy === "start" ? "Starting…" : practice ? "Start practice class" : "Send Alina"}
+                  </button>
+                </div>
+                {startBlocker && <p className="hint">{startBlocker}</p>}
+              </>
+            )}
+            {!page && !error && <p className="empty">Loading the course…</p>}
+          </section>
+        )}
+      </div>
+    </>
   );
 }

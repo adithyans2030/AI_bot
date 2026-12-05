@@ -7,6 +7,7 @@ import {
   VAD_RMS_THRESHOLD,
 } from "../config.js";
 import { startVoiceActivityDetector } from "../vad.js";
+import { fmtTime } from "../course.js";
 
 function speechRecognitionSupported() {
   return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
@@ -16,9 +17,6 @@ function screenCaptureSupported() {
   return !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 }
 
-function fmtTime(epochSeconds) {
-  return new Date(epochSeconds * 1000).toLocaleTimeString();
-}
 
 export default function TranscriptPanel({ session, entries, onSendChunk }) {
   const [listening, setListening] = useState(false);
@@ -292,51 +290,66 @@ export default function TranscriptPanel({ session, entries, onSendChunk }) {
     }
   }
 
+  const slideLine = `${slideStatus}${detectedSlide ? ` — detected: "${detectedSlide}"` : ""}`;
+  const notes = [micStatus && micStatus !== "Listening..." ? micStatus : "", slideLine].filter(Boolean);
+
   return (
-    <section className="panel" id="transcript-panel">
-      <h2>Live transcript</h2>
-      <div className="row">
-        <button onClick={toggleMic} disabled={!session}>
-          {listening ? "Stop listening" : "Start listening"}
-        </button>
-        <span className="status-line">{micStatus}</span>
+    <section className="card transcript-card grow" id="transcript-panel" aria-labelledby="h-transcript">
+      <div className="card-head">
+        <h2 id="h-transcript">Transcript</h2>
+        <div className="toolbar">
+          <button className={listening ? "secondary small is-on" : "secondary small"} onClick={toggleMic} disabled={!session}>
+            {listening && <span className="state-dot" aria-hidden="true" />}
+            {listening ? "Stop listening" : "Start listening"}
+          </button>
+          <button className={sharingSlide ? "secondary small is-on" : "secondary small"} onClick={toggleSlideCapture} disabled={!session}>
+            {sharingSlide ? "Stop sharing" : "Share Meet tab"}
+          </button>
+        </div>
       </div>
 
-      <div className="row">
-        <button className="secondary" onClick={toggleSlideCapture} disabled={!session}>
-          {sharingSlide ? "Stop sharing" : "Share Meet tab (optional)"}
-        </button>
-        <span className="status-line">
-          {slideStatus}
-          {detectedSlide ? ` — detected: "${detectedSlide}"` : ""}
-        </span>
-      </div>
-      {classSpeaking && (
-        <div className="status-line">Class audio detected. Questions are on hold.</div>
+      {(notes.length > 0 || classSpeaking) && (
+        <div className="notice-stack" role="status">
+          {notes.map((n) => (
+            <p className="status-line" key={n}>
+              {n}
+            </p>
+          ))}
+          {classSpeaking && <p className="status-line">Class audio detected. Questions are on hold.</p>}
+        </div>
       )}
 
-      <span className="eyebrow">Paste-in mode (for testing without a live mic)</span>
-      <div className="row">
-        <textarea
-          rows={2}
-          placeholder="Paste a transcript snippet..."
-          value={pasteText}
-          onChange={(e) => setPasteText(e.target.value)}
-        />
-        <button className="secondary" onClick={handleAddPaste} disabled={!session}>
-          Add
-        </button>
-      </div>
+      {!session && entries.length === 0 ? (
+        <p className="empty">What you say appears here once a session is running.</p>
+      ) : (
+        <div className="log transcript-log" ref={scrollRef}>
+          {entries.length === 0 ? (
+            <p className="empty">Nothing said yet. Start listening, or paste a snippet below.</p>
+          ) : (
+            entries.map((e, i) => (
+              <div className="log-row" key={i}>
+                <span className="feed-time num">{fmtTime(e.timestamp)}</span>
+                <p>{e.text}</p>
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
-      <span className="eyebrow">Transcript</span>
-      <div className="scroll-box transcript-log" ref={scrollRef}>
-        {entries.length === 0 && <div className="empty-hint">Nothing said yet.</div>}
-        {entries.map((e, i) => (
-          <div className="log-entry" key={i}>
-            <span className="ts">{fmtTime(e.timestamp)}</span>
-            {e.text}
-          </div>
-        ))}
+      <div className="field" hidden={!session}>
+        <label htmlFor="paste-input">Paste a snippet (for testing without a mic)</label>
+        <div className="composer">
+          <textarea
+            id="paste-input"
+            rows={2}
+            placeholder="What the teacher said…"
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+          />
+          <button className="secondary" onClick={handleAddPaste} disabled={!session}>
+            Add
+          </button>
+        </div>
       </div>
     </section>
   );

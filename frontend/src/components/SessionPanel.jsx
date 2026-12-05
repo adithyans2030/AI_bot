@@ -1,60 +1,73 @@
-// Session-lifecycle actions live here: the pre-session "Start" form, and
-// (once a session is running) the "Wrap up unit" coverage action. This
-// component decides which to render itself, based on whether `session` is
-// set — App.jsx renders it unconditionally rather than swapping it out for
-// the compact session-status-bar, since wrap-up needs to stay reachable
-// for the whole time a session is active, not just before it starts.
+// The pre-session "Start" card: which unit, how long, start. Once a session
+// is running, the class clock (ClassClock.jsx) takes its place and Wrap up /
+// End session sit in the view's title row.
 export default function SessionPanel({
-  session,
+  units,
+  selectedUnitId,
+  setSelectedUnitId,
   statusText,
   onStart,
-  canStart,
-  onWrapUp,
-  wrapUpResult,
-  wrapUpPending,
   classMinutes,
   setClassMinutes,
+  onAddUnits,
 }) {
-  if (session) {
-    return (
-      <section className="panel" id="session-panel">
-        <span className="eyebrow">Unit coverage</span>
-        <div className="row">
-          <button className="secondary" onClick={onWrapUp} disabled={wrapUpPending}>
-            {wrapUpPending ? "Checking coverage…" : "Wrap up unit"}
-          </button>
-          {wrapUpResult && (
-            <span className="status-line">
-              {wrapUpResult.generated
-                ? `Generated ${wrapUpResult.questions.length} wrap-up question(s) — ${Math.round(wrapUpResult.coverage_ratio * 100)}% of the unit now covered.`
-                : wrapUpResult.message}
-            </span>
-          )}
-        </div>
-      </section>
-    );
-  }
+  const noUnits = units.length === 0;
 
   return (
-    <section className="panel" id="session-panel">
-      <h2>Start a session</h2>
-      <p className="muted">
-        Pick a unit, then start — the AI co-host begins listening once the session is running.
+    <section className="card start-card" id="session-panel" aria-labelledby="h-start">
+      <div className="card-head">
+        <h2 id="h-start">Start a session</h2>
+        <button className="link" onClick={onAddUnits}>
+          {noUnits ? "Add unit material" : "Manage units"}
+        </button>
+      </div>
+
+      <div className="start-row">
+        <div className="field">
+          <label htmlFor="session-unit">Unit</label>
+          <select
+            id="session-unit"
+            value={selectedUnitId}
+            onChange={(e) => setSelectedUnitId(e.target.value)}
+            disabled={noUnits}
+          >
+            {noUnits && <option value="">No units saved yet</option>}
+            {units.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name} ({u.num_chunks} parts)
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field field--narrow">
+          <label htmlFor="class-minutes">Class length</label>
+          <div className="input-suffix">
+            <input
+              id="class-minutes"
+              type="number"
+              min={10}
+              max={300}
+              value={classMinutes}
+              onChange={(e) => setClassMinutes(e.target.value)}
+            />
+            <span aria-hidden="true">min</span>
+          </div>
+        </div>
+        <button className="primary" onClick={onStart} disabled={!selectedUnitId}>
+          Start session
+        </button>
+      </div>
+
+      <p className="hint">
+        {noUnits
+          ? "Save a unit's notes first: the co-host asks its questions from them."
+          : "The co-host uses the class length to know when it may wrap up."}
       </p>
-      <label htmlFor="class-minutes">Class length (minutes)</label>
-      <input
-        id="class-minutes"
-        type="number"
-        min={10}
-        max={300}
-        value={classMinutes}
-        onChange={(e) => setClassMinutes(e.target.value)}
-      />
-      <p className="muted">The AI co-host uses this to know when the class is near its end, for wrap-up.</p>
-      <button onClick={onStart} disabled={!canStart}>
-        Start session
-      </button>
-      <div className="status-line">{statusText}</div>
+      {statusText && statusText !== "No session running." && (
+        <p className="status-line" role="status">
+          {statusText}
+        </p>
+      )}
     </section>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.js";
+import { plainError } from "../course.js";
 
 // Alina's autopilot: the classes she joins by herself (from invites to her
 // Google Calendar, and from this course's weekly timetable), and the
@@ -14,18 +15,18 @@ const DAYS = [
   ["sat", "Saturday"],
   ["sun", "Sunday"],
 ];
+const DAY_NAMES = Object.fromEntries(DAYS);
 const REFRESH_MS = 60000;
 
-function when(iso) {
-  return new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+function dayOf(iso) {
+  return new Date(iso).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 }
 
-function plainError(err) {
-  const match = err.message.match(/"detail"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-  return match ? match[1].replace(/\\"/g, '"') : err.message;
+function timeOf(iso) {
+  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-export default function AutopilotPanel({ courseId, settings, meetUrl, onSaved }) {
+export default function AutopilotPanel({ courseId, settings, meetUrl, setMeetUrl, onSaved }) {
   const [overview, setOverview] = useState(null);
   const [rows, setRows] = useState(settings.timetable || []);
   const [editing, setEditing] = useState(false);
@@ -70,88 +71,186 @@ export default function AutopilotPanel({ courseId, settings, meetUrl, onSaved })
     }
   }
 
-  const classes = overview ? overview.classes.filter((c) => c.course_id === courseId).slice(0, 5) : [];
+  function cancel() {
+    setRows(settings.timetable || []);
+    setMeetUrl(settings.meet_url || "");
+    setEditing(false);
+  }
+
+  const classes = overview ? overview.classes.filter((c) => c.course_id === courseId).slice(0, 6) : [];
+  const saved = settings.timetable || [];
 
   return (
-    <div className="autopilot">
-      <div className="alina-head">
-        <h3>Autopilot</h3>
-        {overview && (
-          <span className={`status-pill ${overview.enabled ? "listening" : ""}`}>
-            {overview.enabled ? "On: Alina joins classes by herself" : "Off"}
-          </span>
-        )}
-      </div>
-      <p className="muted">
-        Invite Alina&apos;s Google account to a class&apos;s Calendar event (put <code>[course {courseId}]</code> in its
-        description), or add the class to the weekly timetable below. She asks to join a minute before it starts and
-        leaves when it ends.
-      </p>
-      {overview && overview.calendar.error && <div className="alina-error">{overview.calendar.error}</div>}
-      {overview && !overview.calendar.configured && (
-        <div className="status-line">Alina&apos;s calendar isn&apos;t connected yet, so only the timetable is used.</div>
-      )}
-
-      <div className="autopilot-classes">
-        {classes.length === 0 && <div className="empty-hint">No classes for Alina in the next 7 days.</div>}
-        {classes.map((c) => (
-          <div className="autopilot-class" key={`${c.source}-${c.start}`}>
-            <strong>{when(c.start)}</strong>
-            <span>{c.title}</span>
-            <span className="status-line">
-              {c.source === "calendar" ? "Calendar invite" : "Timetable"}
-              {c.on_now ? " · on now" : ""}
-              {c.attempts ? ` · joined ${c.attempts}×` : ""}
-            </span>
-          </div>
-        ))}
-      </div>
-
-      {!editing ? (
-        <button className="secondary" onClick={() => setEditing(true)}>
-          {rows.length ? `Edit weekly timetable (${rows.length})` : "Add a weekly timetable"}
-        </button>
-      ) : (
-        <div className="autopilot-editor">
-          {rows.map((r, i) => (
-            <div className="row" key={i}>
-              <select aria-label="Day" value={r.day} onChange={(e) => change(i, "day", e.target.value)}>
-                {DAYS.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <input aria-label="Starts at" type="time" value={r.start} onChange={(e) => change(i, "start", e.target.value)} />
-              <input
-                aria-label="Minutes"
-                type="number"
-                min={10}
-                max={300}
-                value={r.minutes}
-                onChange={(e) => change(i, "minutes", e.target.value)}
-              />
-              <span className="status-line">min</span>
-              <button className="secondary" onClick={() => setRows((prev) => prev.filter((_, j) => j !== i))}>
-                Remove
-              </button>
-            </div>
-          ))}
-          <div className="row">
-            <button className="secondary" onClick={() => setRows((prev) => [...prev, { day: "mon", start: "10:00", minutes: 60 }])}>
-              Add a class
-            </button>
-            <button onClick={save} disabled={busy}>
-              {busy ? "Saving…" : "Save timetable"}
-            </button>
-            <button className="secondary" onClick={() => { setRows(settings.timetable || []); setEditing(false); }}>
-              Cancel
-            </button>
-          </div>
-          <div className="status-line">Classes in the timetable use the Google Meet link above.</div>
+    <>
+      <header className="view-head">
+        <div>
+          <h1>Schedule</h1>
+          <p className="view-sub">
+            The classes Alina joins by herself. She asks to join a minute before each starts and leaves when it ends.
+          </p>
         </div>
-      )}
-      {message && <div className="status-line">{message}</div>}
-    </div>
+        <div className="view-actions">
+          {overview && (
+            <span className={`status-pill${overview.enabled ? " is-live" : ""}`}>
+              {overview.enabled && <span className="state-dot" aria-hidden="true" />}
+              {overview.enabled ? "Autopilot on" : "Autopilot off"}
+            </span>
+          )}
+        </div>
+      </header>
+
+      <div className="grid-main">
+        <section className="card" aria-labelledby="h-upcoming">
+          <div className="card-head">
+            <h2 id="h-upcoming">Next 7 days</h2>
+            <span className="meta">{overview ? `${classes.length} class${classes.length === 1 ? "" : "es"}` : ""}</span>
+          </div>
+
+          {overview && overview.calendar.error && <div className="alert">{overview.calendar.error}</div>}
+
+          {classes.length === 0 ? (
+            <p className="empty">
+              {overview ? "No classes for Alina in the next 7 days." : "Loading the schedule…"}
+            </p>
+          ) : (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Day</th>
+                  <th scope="col">Time</th>
+                  <th scope="col">Class</th>
+                  <th scope="col">From</th>
+                </tr>
+              </thead>
+              <tbody>
+                {classes.map((c) => (
+                  <tr key={`${c.source}-${c.start}`}>
+                    <td className="cell-name">{dayOf(c.start)}</td>
+                    <td className="num-left">{timeOf(c.start)}</td>
+                    <td>
+                      {c.title}
+                      {c.on_now && <span className="chip chip--live">On now</span>}
+                    </td>
+                    <td className="meta">
+                      {c.source === "calendar" ? "Calendar invite" : "Timetable"}
+                      {c.attempts ? ` · joined ${c.attempts}×` : ""}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          <p className="hint">
+            {overview && !overview.calendar.configured
+              ? "Alina's calendar isn't connected yet, so only the weekly timetable is used. "
+              : ""}
+            To add a one-off class, invite Alina&apos;s Google account to its Calendar event and put{" "}
+            <code>[course {courseId}]</code> in the event description.
+          </p>
+        </section>
+
+        <section className="card" aria-labelledby="h-timetable">
+          <div className="card-head">
+            <h2 id="h-timetable">Weekly timetable</h2>
+            {!editing && (
+              <button className="secondary small" onClick={() => setEditing(true)}>
+                {saved.length ? "Edit" : "Add classes"}
+              </button>
+            )}
+          </div>
+
+          {!editing ? (
+            <>
+              {saved.length === 0 ? (
+                <p className="empty">No weekly classes yet.</p>
+              ) : (
+                <ul className="kv-list">
+                  {saved.map((r, i) => (
+                    <li key={i}>
+                      <span>{DAY_NAMES[r.day] || r.day}</span>
+                      <span className="num">
+                        {r.start} · {r.minutes} min
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <dl className="kv">
+                <dt>Meet link</dt>
+                <dd>{settings.meet_url && settings.meet_url !== "https://meet.google.com/aaa-bbbb-ccc" ? settings.meet_url : "Not set"}</dd>
+              </dl>
+            </>
+          ) : (
+            <div className="autopilot-editor">
+              <div className="field">
+                <label htmlFor="schedule-link">Google Meet link for these classes</label>
+                <input
+                  id="schedule-link"
+                  type="text"
+                  placeholder="https://meet.google.com/…"
+                  value={meetUrl}
+                  onChange={(e) => setMeetUrl(e.target.value)}
+                />
+              </div>
+              {rows.length > 0 && (
+                <div className="tt-row tt-row--head" aria-hidden="true">
+                  <span>Day</span>
+                  <span>Starts</span>
+                  <span>Min</span>
+                  <span />
+                </div>
+              )}
+              {rows.map((r, i) => (
+                <div className="tt-row" key={i}>
+                  <select aria-label="Day" value={r.day} onChange={(e) => change(i, "day", e.target.value)}>
+                    {DAYS.map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label.slice(0, 3)}
+                      </option>
+                    ))}
+                  </select>
+                  <input aria-label="Starts at" type="time" value={r.start} onChange={(e) => change(i, "start", e.target.value)} />
+                  <input
+                    aria-label="Minutes"
+                    type="number"
+                    min={10}
+                    max={300}
+                    value={r.minutes}
+                    onChange={(e) => change(i, "minutes", e.target.value)}
+                  />
+                  <button
+                    className="link link--danger"
+                    aria-label={`Remove ${DAY_NAMES[r.day] || r.day} ${r.start}`}
+                    onClick={() => setRows((prev) => prev.filter((_, j) => j !== i))}
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+              <button
+                className="link"
+                onClick={() => setRows((prev) => [...prev, { day: "mon", start: "10:00", minutes: 60 }])}
+              >
+                + Add a class
+              </button>
+              <div className="toolbar">
+                <button className="primary" onClick={save} disabled={busy}>
+                  {busy ? "Saving…" : "Save timetable"}
+                </button>
+                <button className="secondary" onClick={cancel}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          {message && (
+            <p className="status-line" role="status">
+              {message}
+            </p>
+          )}
+        </section>
+      </div>
+    </>
   );
 }
