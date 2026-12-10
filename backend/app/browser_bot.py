@@ -60,7 +60,10 @@ MIC_ON = '[aria-label*="Turn off microphone" i]'
 MIC_OFF = '[aria-label*="Turn on microphone" i]'
 CAM_ON = '[aria-label*="Turn off camera" i]'
 CAPTIONS_OFF = '[aria-label*="Turn on captions" i]'
-MORE_OPTIONS = 'button[aria-label*="More options" i]'
+# The toolbar's own overflow menu. Exact label: each video tile has its own
+# "More options for <name>" menu, which has no captions item, and it comes
+# first on the page.
+MORE_OPTIONS = 'button[aria-label="More options" i]'
 CAPTIONS_MENU_ITEM = re.compile(r"captions", re.I)
 SELF_SPEAKER = re.compile(r"^\s*you\s*$", re.I)
 CAPTIONS_REGION = '[role="region"][aria-label*="aption" i]'
@@ -68,8 +71,14 @@ PEOPLE_BUTTON = 'button[aria-label^="People" i], button[aria-label*="Show everyo
 PEOPLE_COUNT = '[role="region"][aria-label*="Call feature" i] [role="button"][aria-haspopup="dialog"]'
 SIDE_PANEL_CLOSE = '[aria-label="Side panel"] button[aria-label="Close" i]'
 CAPTIONS_MENU_BUTTON = 'button[aria-label="Captions and translation" i]'
-LIVE_CAPTIONS_OFF = '[aria-label*="Turn on live captions" i]'
+# Inside that button's panel the switch reads "Turn on captions" while they
+# are off (Dec 2026) and "Turn off live captions" once they are on.
+LIVE_CAPTIONS_OFF = '[aria-label*="Turn on live captions" i], [role="dialog"] [aria-label*="Turn on captions" i]'
 LIVE_CAPTIONS_ON = '[aria-label*="Turn off live captions" i]'
+# Meet lays its toolbar out for the page width: below about 1300px it moves
+# Captions and People into "More options". The page is always laid out at
+# this size, whatever the size of the screen the window is on.
+MEET_VIEWPORT = {"width": 1440, "height": 900}
 CHAT_BUTTON = 'button[aria-label*="Chat with everyone" i], button[aria-label^="Chat" i]'
 CHAT_INPUT = 'textarea[aria-label*="message" i], textarea'
 DISMISS_BUTTONS = re.compile(r"^\s*(got it|dismiss|close|continue without microphone and camera|no thanks)\s*$", re.I)
@@ -343,7 +352,8 @@ def chrome_args(media: Dict[str, Path]) -> List[str]:
         "--autoplay-policy=no-user-gesture-required",  # Alina's voice can play
         "--no-first-run",
         "--no-default-browser-check",
-        # Wide enough that Meet keeps the captions button on its toolbar.
+        # The window's size only; Meet's layout width is fixed by
+        # MEET_VIEWPORT, since a small screen clamps the window.
         "--window-size=1366,850",
     ] + ([f"--remote-debugging-port={config.BROWSER_BOT_DEBUG_PORT}"] if config.BROWSER_BOT_DEBUG_PORT else [])
 
@@ -391,6 +401,7 @@ class BrowserBot(threading.Thread):
         self.people_checked_at = 0.0
         self.page = None
         self.reports_saved: set = set()
+        self.captions_item_clicked = False
 
     # Called from other threads.
     def call(self, name: str, *args: Any, timeout: float = 30) -> Any:
@@ -442,7 +453,7 @@ class BrowserBot(threading.Thread):
                     args=chrome_args(media),
                     ignore_default_args=["--enable-automation"],
                     permissions=["microphone", "camera"],
-                    viewport=None,
+                    viewport=MEET_VIEWPORT,
                 )
             except Exception as exc:
                 in_use = "existing browser session" in str(exc) or "already in use" in str(exc)
@@ -520,10 +531,19 @@ class BrowserBot(threading.Thread):
         gone_since: Optional[float] = None
         alone_since: Optional[float] = None
         last_captions_check = last_count_check = time.time()
+        in_call_since = time.time()
+        heard_anything = False
         while True:
             self._commands()
             now = time.time()
             readings = page.evaluate(CAPTIONS_JS, CAPTIONS_REGION)
+            if readings and not heard_anything:
+                heard_anything = True
+                log.warning("Alina is reading the captions (first words from %s)", readings[0]["speaker"])
+            elif not heard_anything and now - in_call_since > 90:
+                # Captions should be on by now; if someone has spoken, Meet's
+                # caption area has moved. Saved once, while still in the call.
+                self._save_page_report("no-caption-text")
             if readings is None and now - last_captions_check > 30:
                 self._captions_on()  # checks first, so it never turns them off
                 last_captions_check = now
@@ -580,8 +600,8 @@ class BrowserBot(threading.Thread):
         return False
 
     def _captions_from_cc_menu(self) -> bool:
-        """Meet (Dec 2026): toolbar "Captions and translation" opens a menu
-        whose first item says "Turn on/off live captions"."""
+        """Meet (Dec 2026): toolbar "Captions and translation" opens a panel
+        whose first switch says "Turn on captions" / "Turn off live captions"."""
         page = self.page
         menu = page.locator(CAPTIONS_MENU_BUTTON)
         if not menu.count():
@@ -592,9 +612,10 @@ class BrowserBot(threading.Thread):
             switch_on = page.locator(LIVE_CAPTIONS_OFF)
             if switch_on.count():
                 switch_on.first.click(timeout=3000)
-                page.wait_for_timeout(500)
-                log.warning("Live captions switched on")
-                return True
+                page.wait_for_timeout(800)
+                on = bool(page.locator(LIVE_CAPTIONS_ON).count() or page.locator(CAPTIONS_REGION).count())
+                log.warning("Live captions switched on" if on else "Clicked 'Turn on captions' but they are not on yet")
+                return on
             return bool(page.locator(LIVE_CAPTIONS_ON).count())
         finally:
             page.keyboard.press("Escape")
@@ -608,20 +629,47 @@ class BrowserBot(threading.Thread):
         return True
 
     def _captions_from_more_menu(self) -> bool:
+        """Narrow layouts: the toolbar's "More options" menu holds captions,
+        either as a switch ("Turn on captions") or as an item that opens the
+        "Captions and translation" submenu ("Turn on live captions"). Reads
+        the state first; an item that names no state is clicked only once
+        per meeting, so a repeat check can never switch captions off."""
         page = self.page
         more = page.locator(MORE_OPTIONS)
         if not more.count():
             return False
         more.first.click(timeout=3000)
         page.wait_for_timeout(800)
-        item = page.get_by_role("menuitem", name=CAPTIONS_MENU_ITEM)
-        if not item.count():
+        try:
+            if page.locator(LIVE_CAPTIONS_ON).count():
+                return True
+            item = page.get_by_role("menuitem", name=CAPTIONS_MENU_ITEM)
+            if not item.count():
+                return False
+            label = " ".join(
+                filter(None, [item.first.get_attribute("aria-label"), item.first.text_content()])
+            ).lower()
+            if "turn off" in label:
+                return True
+            explicit = "turn on" in label
+            if not explicit and self.captions_item_clicked:
+                return False
+            item.first.click(timeout=3000)
+            self.captions_item_clicked = True
+            page.wait_for_timeout(800)
+            submenu_on = page.locator(LIVE_CAPTIONS_OFF)
+            if submenu_on.count():
+                submenu_on.first.click(timeout=3000)
+                page.wait_for_timeout(500)
+                log.warning("Live captions switched on (from More options)")
+                return True
+            if page.locator(LIVE_CAPTIONS_ON).count():
+                return True
+            if explicit:
+                log.warning("Captions switched on (from More options)")
+            return explicit
+        finally:
             page.keyboard.press("Escape")
-            return False
-        item.first.click(timeout=3000)
-        page.wait_for_timeout(500)
-        page.keyboard.press("Escape")
-        return True
 
     def _people_button(self):
         """Older Meet: a "People" button. Meet (Dec 2026): the participant
@@ -705,17 +753,21 @@ class BrowserBot(threading.Thread):
         text = clean_chat(message)
         if not text:
             raise BotProviderError("There was nothing to send.")
-        box = page.locator(CHAT_INPUT)
+        # Meet keeps the chat's textarea on the page while the chat panel is
+        # closed (or replaced by People), so only a visible box will do.
+        box = page.locator(CHAT_INPUT).filter(visible=True)
         if not box.count():
-            button = page.locator(CHAT_BUTTON)
+            button = page.locator(CHAT_BUTTON).filter(visible=True)
             if not button.count():
+                self._save_page_report("chat-button")
                 raise BotProviderError("Couldn't find Meet's chat button.")
-            button.first.click()
-            page.wait_for_timeout(1200)
-            box = page.locator(CHAT_INPUT)
-        if not box.count():
-            raise BotProviderError("Couldn't open the meeting chat (the host may have turned chat off).")
-        box.first.fill(text)
+            button.first.click(timeout=3000)
+            try:
+                box.first.wait_for(state="visible", timeout=5000)
+            except Exception:
+                self._save_page_report("chat-input")
+                raise BotProviderError("Couldn't open the meeting chat (the host may have turned chat off).")
+        box.first.fill(text, timeout=5000)
         box.first.press("Enter")
 
     def _say(self, message: str) -> None:

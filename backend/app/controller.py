@@ -110,7 +110,14 @@ def precheck(
     long_gap = obs.seconds_since_last_question >= config.PACING_MAX_INTERVAL_SECONDS
     if not (quiet or long_gap):
         return "teacher_speaking"
-    if seconds_since_last_decision is not None and seconds_since_last_decision < config.CONTROLLER_RECONSULT_SECONDS:
+    # Within one pause the AI is asked at most every RECONSULT seconds; a new
+    # pause (the teacher spoke since the last decision) is a new moment.
+    new_pause = quiet and seconds_since_last_decision is not None and seconds_since_last_decision > obs.silence_seconds
+    if (
+        seconds_since_last_decision is not None
+        and seconds_since_last_decision < config.CONTROLLER_RECONSULT_SECONDS
+        and not new_pause
+    ):
         return "recently_decided"
     return None
 
@@ -134,10 +141,10 @@ def validate(decision: Decision, obs: Observation) -> Decision:
 # --- The LLM decision ---
 
 SYSTEM_PROMPT = (
-    "You are the decision-maker for \"AI Co-host\", a clearly labelled AI assistant "
-    "in a live online college class. It keeps sessions from going silent by now and "
-    "then asking a question about the course material, so the teacher is not left "
-    "talking to a silent room. It never pretends to be a student.\n\n"
+    "You are the decision-maker for Alina, a clearly labelled AI that plays a curious "
+    "student in a live online college class. She keeps sessions from going silent by now "
+    "and then asking a question about the course material, so the teacher is not left "
+    "talking to a silent room. She never claims to be human.\n\n"
     "Each time you are consulted, choose exactly ONE action:\n"
     "- stay_silent: do nothing right now.\n"
     "- ask_question: ask the teacher one question about what they are teaching.\n"
@@ -153,11 +160,14 @@ SYSTEM_PROMPT = (
     "wrapping up or ending the class, or the class is quiet -> run_wrap_up.\n"
     "3. The teacher's last words ask the class something (\"any doubts?\", \"any "
     "questions?\", \"does that make sense?\") -> ask_question.\n"
-    "4. The teacher has clearly finished explaining a concept and it has been "
-    "quiet for 10 seconds or more -> ask_question.\n"
-    "5. No question for 8 minutes or more and the teacher has done all the "
-    "talking -> ask_the_class.\n"
-    "6. Otherwise -> stay_silent.\n"
+    "4. \"Teacher paused\" is YES and the teacher's last words finish a point "
+    "(a complete sentence that explains, defines or gives an example of "
+    "something) -> ask_question. Do not wait to be invited to ask.\n"
+    "5. \"Question due\" is YES and the teacher's last words end a complete "
+    "sentence -> ask_question.\n"
+    "6. \"Long time without a question\" is YES and the teacher has done all "
+    "the talking -> ask_the_class.\n"
+    "7. Otherwise -> stay_silent.\n"
     "Nothing outside the course material.\n"
     "Timing limits, question budgets and student priority are enforced separately; "
     "you only judge whether this moment is a good one.\n\n"
@@ -177,8 +187,20 @@ def build_user_prompt(obs: Observation) -> str:
     # or fewer left", but follow an explicit flag reliably. Mirrors the
     # code check in validate(), so the AI isn't steered into a veto.
     wrap_up_allowed = not obs.wrap_up_done and obs.minutes_remaining <= config.WRAP_UP_WINDOW_MINUTES
+    # Same for checks 4-6. "Teacher paused" uses the threshold precheck()
+    # consults at, so check 4 can match whenever the AI is asked in a pause.
+    paused = obs.silence_seconds >= config.CONTROLLER_MIN_SILENCE_SECONDS
+    due = obs.seconds_since_last_question >= config.QUESTION_DUE_SECONDS
+    long_without = obs.seconds_since_last_question >= 8 * 60
+
+    def yes(flag: bool) -> str:
+        return "YES" if flag else "NO"
+
     return (
-        f"Wrap-up allowed now: {'YES' if wrap_up_allowed else 'NO'}\n"
+        f"Wrap-up allowed now: {yes(wrap_up_allowed)}\n"
+        f"Teacher paused: {yes(paused)}\n"
+        f"Question due: {yes(due)}\n"
+        f"Long time without a question: {yes(long_without)}\n"
         f"Class time: {obs.elapsed_minutes:.0f} min elapsed, about {obs.minutes_remaining:.0f} min left.\n"
         f"Silence since the teacher last spoke: {obs.silence_seconds:.0f} s.\n"
         f"Time since the co-host's last question: {obs.seconds_since_last_question / 60:.1f} min.\n"

@@ -123,6 +123,23 @@ def test_precheck_allows_a_quiet_moment():
     assert controller.precheck(_obs(), paused=False, student_speaking=False, seconds_since_last_decision=None) is None
 
 
+def test_precheck_reconsults_in_a_new_pause():
+    # Decided 12 s ago, but the teacher has spoken since (quiet for only 7 s):
+    # a new pause is a new moment, even within CONTROLLER_RECONSULT_SECONDS.
+    obs = _obs(silence_seconds=7)
+    assert controller.precheck(obs, paused=False, student_speaking=False, seconds_since_last_decision=12) is None
+
+
+def test_prompt_flags_match_when_the_ai_is_consulted():
+    # Consulted at the minimum pause: "Teacher paused" must already say YES,
+    # or the check that asks after a finished point can never match.
+    obs = _obs(silence_seconds=config.CONTROLLER_MIN_SILENCE_SECONDS, seconds_since_last_question=100)
+    prompt = controller.build_user_prompt(obs)
+    assert "Teacher paused: YES" in prompt and "Question due: NO" in prompt
+    due = controller.build_user_prompt(_obs(silence_seconds=0, seconds_since_last_question=config.QUESTION_DUE_SECONDS))
+    assert "Teacher paused: NO" in due and "Question due: YES" in due
+
+
 def test_precheck_allows_consulting_during_a_long_stretch_of_teacher_talk():
     obs = _obs(silence_seconds=1, seconds_since_last_question=config.PACING_MAX_INTERVAL_SECONDS + 1)
     assert controller.precheck(obs, paused=False, student_speaking=False, seconds_since_last_decision=None) is None

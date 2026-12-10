@@ -100,6 +100,9 @@ CONTROLLER_MODEL = os.environ.get("CONTROLLER_MODEL", LLM_MODEL)
 CONTROLLER_MIN_SILENCE_SECONDS = int(os.environ.get("CONTROLLER_MIN_SILENCE_SECONDS", "6"))
 # ...and at most this often (it is not called on every 5 s poll).
 CONTROLLER_RECONSULT_SECONDS = int(os.environ.get("CONTROLLER_RECONSULT_SECONDS", "20"))
+# After this long without a question, Alina asks at the next point the
+# teacher finishes, without waiting for a pause or an invitation.
+QUESTION_DUE_SECONDS = int(os.environ.get("QUESTION_DUE_SECONDS", "180"))
 # Hard limits the AI can never override.
 MAX_QUESTIONS_PER_HOUR = int(os.environ.get("MAX_QUESTIONS_PER_HOUR", "6"))
 MIN_SECONDS_BETWEEN_QUESTIONS = int(os.environ.get("MIN_SECONDS_BETWEEN_QUESTIONS", "90"))

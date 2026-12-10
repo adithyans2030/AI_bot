@@ -109,7 +109,10 @@ def test_unreachable_model_is_reported_as_such(monkeypatch):
         generate_question([CHUNK], SPEECH)
 
 
-def test_class_prompt_speaks_as_the_ai_not_a_student(monkeypatch):
+@pytest.mark.parametrize("audience", ["teacher", "class"])
+def test_alina_plays_a_student_but_never_claims_to_be_human(monkeypatch, audience):
     calls = _stub_model(monkeypatch, f"1: {GOOD}")
-    generate_question([CHUNK], SPEECH, audience="class")
-    assert "Never pretend to be a student" in calls[0]["messages"][0]["content"]
+    generate_question([CHUNK], SPEECH, audience=audience)
+    system = calls[0]["messages"][0]["content"]
+    assert "You are Alina" in system and "You are an AI playing this student" in system
+    assert "never claim to be human" in system
