@@ -136,6 +136,33 @@ FOLLOW_UP_WINDOW_SECONDS = int(os.environ.get("FOLLOW_UP_WINDOW_SECONDS", "120")
 # (the drafted follow-up may be out of date). Follow-ups still count in
 # MAX_QUESTIONS_PER_HOUR.
 FOLLOW_UP_STALE_WORDS = int(os.environ.get("FOLLOW_UP_STALE_WORDS", "60"))
+
+# --- What Alina understands (student_model.py). Agent mode only. ---
+# The unit's key concepts, each not covered / confused / understood. Listed
+# by one model call per unit (cached until the notes change), then updated
+# by code from the teacher's words and the answer checks above.
+CONCEPTS_ENABLED = os.environ.get("CONCEPTS", "on").strip().lower() not in ("off", "false", "0", "no")
+CONCEPT_MAX = int(os.environ.get("CONCEPT_MAX", "12"))
+# How much of the notes the listing call reads (words, shared by the parts).
+CONCEPT_NOTES_MAX_WORDS = int(os.environ.get("CONCEPT_NOTES_MAX_WORDS", "6000"))
+# A sentence the teacher says counts towards the concept it is closest to,
+# if at least this similar (cosine, local embeddings)...
+CONCEPT_MATCH_SIMILARITY = float(os.environ.get("CONCEPT_MATCH_SIMILARITY", "0.45"))
+# ...and a concept taught for this many words is understood.
+CONCEPT_TAUGHT_WORDS = int(os.environ.get("CONCEPT_TAUGHT_WORDS", "40"))
+# A question of Alina's is about a concept if at least this similar to it.
+CONCEPT_QUESTION_SIMILARITY = float(os.environ.get("CONCEPT_QUESTION_SIMILARITY", "0.45"))
+# How often the teacher's words are read for concepts (seconds), and how
+# long a caption must have settled before it is read.
+CONCEPT_UPDATE_SECONDS = int(os.environ.get("CONCEPT_UPDATE_SECONDS", "10"))
+CONCEPT_SETTLE_SECONDS = int(os.environ.get("CONCEPT_SETTLE_SECONDS", "5"))
+# An open doubt (still confused after the answer) is asked about again at
+# most once: no sooner than this after it arose, and only when the teacher
+# is back on the topic (at least this similar: a 90 s stretch of teaching scored
+# 0.69-0.70 against its own concept and up to 0.49 against the next) or
+# invites questions.
+OPEN_DOUBT_MIN_SECONDS = int(os.environ.get("OPEN_DOUBT_MIN_SECONDS", "180"))
+OPEN_DOUBT_RELEVANCE = float(os.environ.get("OPEN_DOUBT_RELEVANCE", "0.55"))
 # Before the first question, the wait is this instead (from the start of the
 # session). Must be well under MATCH_WINDOW_SECONDS, or what the teacher
 # opened with is forgotten before a question about it is allowed.
@@ -207,6 +234,8 @@ SESSIONS_DIR = DATA_DIR / "sessions"
 LTI_DIR = DATA_DIR / "lti"
 COURSES_DIR = DATA_DIR / "courses"
 MEETINGS_DIR = DATA_DIR / "meetings"
+# Each unit's concept list (student_model.py), cached until its notes change.
+CONCEPTS_DIR = DATA_DIR / "concepts"
 
 # --- Authentication (Moodle LTI 1.3) ---
 # Off by default so local development and the test suite work without a

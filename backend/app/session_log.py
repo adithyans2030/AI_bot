@@ -86,6 +86,13 @@ def generate_report(session: Dict[str, Any]) -> Dict[str, Any]:
     for check in checks:
         answer_status[check.get("question", "")] = check.get("status")
 
+    # Alina's own picture of the unit at the end (student_model.py): her
+    # concepts and their states. About Alina, never about students.
+    snapshots = [e for e in session["log"] if e["type"] == "student_model"]
+    understanding = (
+        {"counts": snapshots[-1].get("counts", {}), "concepts": snapshots[-1].get("concepts", [])} if snapshots else None
+    )
+
     decisions = [e for e in session["log"] if e["type"] == "agent_decision"]
     by_action: Dict[str, int] = {}
     for d in decisions:
@@ -128,10 +135,13 @@ def generate_report(session: Dict[str, Any]) -> Dict[str, Any]:
                 "agent_reason": q.get("agent_reason"),
                 "follow_up": q.get("follow_up", False),
                 "answer_status": answer_status.get(q["question"]),
+                "concept": q.get("concept"),
+                "open_doubt": q.get("source") == "open_doubt",
             }
             for q in questions
         ],
         "ai_decisions": ai_decisions,
+        "understanding": understanding,
         "teacher_notes": [
             {"timestamp": n["timestamp"], "timestamp_iso": _fmt_ts(n["timestamp"]), "text": n["text"]}
             for n in notes
@@ -166,6 +176,7 @@ def render_report_markdown(report: Dict[str, Any]) -> str:
             wrap_up_tag = " _(wrap-up)_" if q.get("wrap_up") else ""
             class_tag = " _(to the class)_" if q.get("audience") == "class" else ""
             follow_tag = " _(follow-up)_" if q.get("follow_up") else ""
+            follow_tag += " _(earlier doubt)_" if q.get("open_doubt") else ""
             lines.append(
                 f"- [{q['timestamp_iso']}] {q['question']}{reason}{slide_tag}{wrap_up_tag}{class_tag}{follow_tag}"
             )
@@ -189,6 +200,19 @@ def render_report_markdown(report: Dict[str, Any]) -> str:
         lines.append(
             f"- Answers checked: {decisions.get('answer_checks', 0)}; follow-ups asked: {decisions.get('follow_ups', 0)}"
         )
+    understanding = report.get("understanding")
+    if understanding:
+        counts = understanding.get("counts", {})
+        lines.append("")
+        lines.append("## What Alina understood by the end")
+        lines.append(
+            f"- Understood: {counts.get('understood', 0)}; still confused: {counts.get('confused', 0)}; "
+            f"not covered: {counts.get('not_covered', 0)}"
+        )
+        for concept in understanding.get("concepts", []):
+            if concept.get("state") == "confused":
+                doubt = f" (still unclear: {concept['doubt']})" if concept.get("doubt") else ""
+                lines.append(f"- Confused: {concept['name']}{doubt}")
     lines.append("")
     lines.append(f"## Teacher notes ({len(report['teacher_notes'])})")
     if report["teacher_notes"]:

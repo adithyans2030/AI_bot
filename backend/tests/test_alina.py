@@ -344,3 +344,53 @@ def test_ask_now_after_the_meeting_ended_is_refused(saved_unit):
         assert client.post(f"/lms/meetings/{meeting['id']}/ask").status_code == 400
     finally:
         _cleanup(meeting)
+
+
+# --- A server restart during a class ---
+
+
+@pytest.fixture
+def data_dirs(monkeypatch, tmp_path):
+    """Meetings and sessions in a temporary folder: recover_meetings reads
+    every saved meeting."""
+    for name in ("MEETINGS_DIR", "SESSIONS_DIR"):
+        folder = tmp_path / name.lower()
+        folder.mkdir()
+        monkeypatch.setattr(config, name, folder)
+
+
+def _restart():
+    """What a restart (e.g. uvicorn --reload) does: everything in memory is gone."""
+    alina.ACTIVE.clear()
+    alina.BOT_INDEX.clear()
+    session_manager.ACTIVE_SESSIONS.clear()
+    alina.recover_meetings()
+
+
+def test_a_meeting_cut_off_by_a_restart_is_closed_with_its_report(data_dirs):
+    meeting = _start()
+    _restart()
+    record = client.get(f"/lms/meetings/{meeting['id']}").json()
+    assert record["status"] == "failed" and "restarted" in record["error"]
+    assert record["ended_at"] is not None and record["report"]["session_id"] == meeting["session_id"]
+    assert meeting_bot._provider.bots[meeting["bot_id"]]["left"] is True  # asked to leave
+    assert alina.live_meetings() == []
+    _restart()  # a second restart leaves the closed meeting as it is
+    assert client.get(f"/lms/meetings/{meeting['id']}").json()["ended_at"] == record["ended_at"]
+
+
+def test_meetings_that_already_ended_are_left_alone(data_dirs):
+    meeting = _start()
+    stopped = client.post(f"/lms/meetings/{meeting['id']}/stop").json()
+    _restart()
+    record = client.get(f"/lms/meetings/{meeting['id']}").json()
+    assert record["status"] == "ended" and record["error"] is None and record["ended_at"] == stopped["ended_at"]
+
+
+def test_a_bot_that_cannot_be_reached_after_a_restart_does_not_stop_the_cleanup(data_dirs, monkeypatch):
+    first = _start()
+    storage.save_meeting({**first, "id": "other", "bot_id": "gone", "session_id": "no-such-session"})
+    monkeypatch.setattr(meeting_bot._provider, "leave", lambda bot_id: (_ for _ in ()).throw(RuntimeError("down")))
+    _restart()
+    for meeting_id in (first["id"], "other"):
+        assert storage.load_meeting(meeting_id)["status"] == "failed"

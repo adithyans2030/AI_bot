@@ -11,7 +11,9 @@ drops the ones that aren't fit to ask and picks the best of the rest.
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
 from typing import List, Optional, Sequence
 
 from openai import OpenAI
@@ -240,6 +242,65 @@ def build_live_prompt(
         f"The Professor's latest point:\n\"{latest_point(transcript_window)}\"{asked_block}\n\n"
         f"Write 3 {kind} about what the Professor just taught, numbered, one per line, and nothing else."
     )
+
+
+# Asking about an open doubt again (student_model.py): something Alina asked
+# about earlier that the answer left unclear, now that the Professor is back
+# on the topic or invites questions. JSON, so the reply is checked by code.
+OPEN_DOUBT_SYSTEM_PROMPT = (
+    ALINA_PERSONA
+    + "Earlier in this class you asked the Professor something, and part of it is still unclear "
+    "to you. Write ONE question to clear up that doubt now, connected to what the Professor is "
+    "saying now.\n"
+    "- Say it is about something from earlier, e.g. start with \"Professor, going back to\" or "
+    "\"Sorry, earlier I asked about\".\n"
+    "- Only about your doubt and what the Professor has said. Don't answer it yourself.\n"
+    "- ONE sentence of 10 to 30 words, ending with a question mark. No yes/no questions.\n"
+    'Reply with JSON only, no other text: {"question": "<the question>"}'
+)
+
+
+def build_open_doubt_prompt(topic: str, earlier_question: str, still_unclear: str, transcript_window: str) -> str:
+    said = _limit_words(transcript_window, config.QUESTION_TRANSCRIPT_WORDS, "end") or "(nothing just now)"
+    return (
+        f"The topic: {topic}\n"
+        f"Your earlier question: {earlier_question}\n"
+        f"What is still unclear to you: {still_unclear}\n\n"
+        f"What the Professor is saying now:\n{said}\n\n"
+        "Write the question now."
+    )
+
+
+def parse_open_doubt_question(text: str) -> str:
+    """The question from the model's JSON, if it is fit to ask, else ""."""
+    match = re.search(r"\{.*\}", text or "", re.DOTALL)
+    if not match:
+        return ""
+    try:
+        data = json.loads(match.group(0))
+    except (json.JSONDecodeError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    question = question_quality.clean(" ".join(str(data.get("question") or "").split()))
+    return question if question_quality.form_problem(question) is None else ""
+
+
+def open_doubt_question(topic: str, earlier_question: str, still_unclear: str, transcript_window: str) -> str:
+    """A question about an open doubt, kept only if it stays on the doubt and
+    what the Professor said (LIVE_MIN_RELEVANCE). "" if none: the caller
+    then writes a question the usual way. Raises QuestionUnavailable if the
+    model can't be reached."""
+    reply = _ask_model(
+        OPEN_DOUBT_SYSTEM_PROMPT, build_open_doubt_prompt(topic, earlier_question, still_unclear, transcript_window)
+    )
+    question = parse_open_doubt_question(reply)
+    if not question:
+        return ""
+    context = f"{topic}. {earlier_question} {still_unclear} {transcript_window}"
+    if question_quality.transcript_relevance(question, context) < config.LIVE_MIN_RELEVANCE:
+        return ""
+    return question
 
 
 def warm_up() -> None:

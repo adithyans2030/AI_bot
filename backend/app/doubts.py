@@ -59,6 +59,11 @@ class Doubt:
     words_at_check: int = 0  # teacher words since the question, at the last check
     followed_up: bool = False
     closed: bool = False  # nothing more will happen for this doubt
+    # The concept it is about (student_model.py), if any.
+    concept_id: Optional[str] = None
+    # A follow-up's own answer is checked too, to update the concept, but it
+    # never leads to a second follow-up.
+    is_follow_up: bool = False
 
     def as_dict(self) -> Dict[str, Any]:
         return {"question": self.question, "status": self.status, "missing": self.missing}
@@ -242,7 +247,7 @@ def follow_up_allowed(
     answer left open, a drafted follow-up not asked yet, the right timing,
     a draft that isn't out of date, and no student having spoken since the
     question (they may have answered it)."""
-    if not config.FOLLOW_UPS_ENABLED or doubt is None or doubt.closed or doubt.followed_up:
+    if not config.FOLLOW_UPS_ENABLED or doubt is None or doubt.closed or doubt.followed_up or doubt.is_follow_up:
         return False
     if doubt.status not in FOLLOW_UP_STATUSES or not doubt.follow_up or doubt.checked_at is None:
         return False

@@ -17,7 +17,7 @@ import numpy as np
 
 from . import (
     config, controller, doubts, ingestion, question_gen, question_quality, retrieval, session_log, slide_vision,
-    storage,
+    storage, student_model,
 )
 from .pacing import PacingGate
 
@@ -84,6 +84,10 @@ class SessionRuntime:
     # Alina's last question to the teacher and whether the answer cleared
     # it up (doubts.py). Replaced by each new question to the teacher.
     doubt: Optional[doubts.Doubt] = None
+    # What Alina understands of the unit (student_model.py). None until the
+    # concept list has loaded (in the background), or when it is off.
+    student: Optional[student_model.StudentModel] = None
+    concepts_read_at: float = float("-inf")
 
 
 ACTIVE_SESSIONS: Dict[str, SessionRuntime] = {}
@@ -145,7 +149,20 @@ def start_session(
         embeddings=embeddings,
     )
     ACTIVE_SESSIONS[session_id] = runtime
+    if config.CONCEPTS_ENABLED and config.CONTROLLER_MODE == "agent":
+        # One model call per unit at most (cached): never delays the start.
+        threading.Thread(target=_load_student_model, args=(runtime, unit_id), daemon=True).start()
     return session
+
+
+def _load_student_model(runtime: SessionRuntime, unit_id: str) -> None:
+    try:
+        concepts = student_model.unit_concepts(unit_id, runtime.chunk_ids, runtime.chunk_texts)
+        if concepts:
+            runtime.student = student_model.StudentModel(concepts)
+            session_log.log_event(runtime.session, "concepts_loaded", count=len(concepts))
+    except Exception:  # Alina just works without her concept list
+        log.exception("Couldn't load the unit's concepts")
 
 
 def _get_runtime(session_id: str) -> SessionRuntime:
@@ -416,6 +433,7 @@ def _publish_question(
     source: str = "notes",
     grounding: Optional[float] = None,
     follow_up_of: Optional[str] = None,
+    concept: Optional[student_model.Concept] = None,
 ) -> Dict[str, Any]:
     # A question about the live lesson counts towards the notes' coverage
     # only when it is also close to a part of them.
@@ -435,10 +453,20 @@ def _publish_question(
         fields.update(follow_up=True, follow_up_of=follow_up_of)
     if agent is not None:
         fields["agent_reason"] = agent.reason
+    if concept is None and runtime.student is not None and audience == "teacher":
+        concept = runtime.student.concept_for(question_text)
+    if concept is not None:
+        fields["concept"] = concept.name
     event = session_log.log_event(runtime.session, "question_generated", **fields)
-    if follow_up_of is None and audience == "teacher":
+    if audience == "teacher" and (follow_up_of is None or runtime.student is not None):
         # A new doubt of Alina's: the teacher's answer to it will be checked.
-        runtime.doubt = doubts.Doubt(question=question_text, asked_at=now)
+        # A follow-up's answer is checked only to update her concepts.
+        runtime.doubt = doubts.Doubt(
+            question=question_text, asked_at=now, concept_id=concept.id if concept else None,
+            is_follow_up=follow_up_of is not None,
+        )
+        if runtime.student is not None and follow_up_of is None:
+            _log_concept_changes(runtime, runtime.student.note_question(concept, question_text, now))
     runtime.pacing.note_question_shown(now)
     # Every fired question updates coverage — pacing-triggered, agent-chosen
     # or force=True manual triggers alike, since all go through this path.
@@ -500,19 +528,24 @@ def _generate_and_publish(
         }
 
     participant_marker = runtime.pacing.last_participant_at
-    try:
-        question_text = question_gen.generate_question(
-            top_chunks,
-            window_text,
-            slide_text=slide_text,
-            previous_questions=list(runtime.asked_questions),
-            audience=audience,
-            sources=_question_sources(runtime, audience),
-        )
-        failure = None if question_text else "no_good_question"
-    except question_gen.QuestionUnavailable as exc:
-        question_text, failure = "", "llm_unavailable"
-        log.warning("%s", exc)
+    # Open doubts first (agent mode): something Alina is still confused
+    # about, now that the teacher is back on it or invites questions.
+    question_text, doubt_concept = ("", None) if manual else _open_doubt_question(runtime, window_text, audience, now)
+    failure = None
+    if not question_text:
+        try:
+            question_text = question_gen.generate_question(
+                top_chunks,
+                window_text,
+                slide_text=slide_text,
+                previous_questions=list(runtime.asked_questions),
+                audience=audience,
+                sources=_question_sources(runtime, audience),
+            )
+            failure = None if question_text else "no_good_question"
+        except question_gen.QuestionUnavailable as exc:
+            question_text, failure = "", "llm_unavailable"
+            log.warning("%s", exc)
     if failure:
         runtime.last_failed_at = now
         session_log.log_event(runtime.session, "question_skipped", reason=failure)
@@ -544,6 +577,8 @@ def _generate_and_publish(
         and question_quality.transcript_relevance(question_text, window_text) >= config.LIVE_MIN_RELEVANCE
     ):
         source = "live"
+    if doubt_concept is not None:
+        source = "open_doubt"  # already checked against the doubt (open_doubt_question)
     if check_grounding and source == "notes":
         if score < config.MIN_GROUNDING_SCORE:
             session_log.log_event(
@@ -559,7 +594,7 @@ def _generate_and_publish(
 
     return _publish_question(
         runtime, now, question_text, top_chunks, slide_signal, reason, audience, agent,
-        source=source, grounding=score,
+        source=source, grounding=score, concept=doubt_concept,
     )
 
 
@@ -653,6 +688,9 @@ def _observe(runtime: SessionRuntime, now: float) -> controller.Observation:
         recently_asked=_asked_previews(runtime),
         wrap_up_done=runtime.agent_wrap_up_done,
         has_content=bool(window_text.strip() or slide_signal),
+        open_doubt_on_topic=(
+            runtime.student is not None and runtime.student.open_doubt(window_text, False, now) is not None
+        ),
         **_doubt_fields(runtime, now),
     )
 
@@ -687,8 +725,12 @@ def _update_doubt(runtime: SessionRuntime, now: float) -> None:
     when code says it is time (doubts.check_due): at most one model call,
     with the session lock held so two ticks never check the same answer."""
     doubt = runtime.doubt
-    if doubt is None or doubt.closed or runtime.paused or not config.FOLLOW_UPS_ENABLED:
-        return  # with follow-ups off, checking answers would only cost model calls
+    if doubt is None or doubt.closed or runtime.paused:
+        return
+    if not (config.FOLLOW_UPS_ENABLED or runtime.student is not None):
+        return  # with follow-ups and concepts off, checking answers would only cost model calls
+    if doubt.is_follow_up and runtime.student is None:
+        return
     transcript = runtime.session["transcript"]
     answer_words = doubts.words_since(transcript, doubt.asked_at)
     silence = max(0.0, now - runtime.pacing.last_speech_at)
@@ -703,6 +745,9 @@ def _update_doubt(runtime: SessionRuntime, now: float) -> None:
         else:
             result = doubts.check_answer(doubt.question, doubts.answer_text(transcript, doubt.asked_at))
             doubts.apply_check(doubt, result, now, answer_words)
+        if runtime.student is not None:
+            concept = runtime.student.get(doubt.concept_id)
+            _log_concept_changes(runtime, runtime.student.note_answer(concept, doubt, now))
         session_log.log_event(
             runtime.session,
             "doubt_check",
@@ -740,10 +785,61 @@ def _publish_follow_up(runtime: SessionRuntime, now: float, decision: controller
         )
         storage.save_session(runtime.session)
         return {"triggered": False, "reason": "not_grounded", **agent_field}
+    concept = runtime.student.get(doubt.concept_id) if runtime.student is not None else None
     return _publish_question(
         runtime, now, doubt.follow_up, [], None, f"agent:{controller.FOLLOW_UP}", "teacher", decision,
-        source="follow_up", follow_up_of=doubt.question,
+        source="follow_up", follow_up_of=doubt.question, concept=concept,
     )
+
+
+# --- What Alina understands (student_model.py) ---
+
+
+def _log_concept_changes(runtime: SessionRuntime, changes: List[Dict[str, Any]]) -> None:
+    for change in changes:
+        session_log.log_event(runtime.session, "concept_update", **change)
+
+
+def _update_concepts(runtime: SessionRuntime, now: float) -> None:
+    """Read the teacher's settled words into Alina's concepts. No model
+    call: local embeddings only, at most every CONCEPT_UPDATE_SECONDS."""
+    student = runtime.student
+    if student is None or now - runtime.concepts_read_at < config.CONCEPT_UPDATE_SECONDS:
+        return
+    if not runtime.lock.acquire(blocking=False):
+        return
+    try:
+        runtime.concepts_read_at = now
+        changes = student.note_teaching(runtime.session["transcript"], until=now - config.CONCEPT_SETTLE_SECONDS)
+        if changes:
+            _log_concept_changes(runtime, changes)
+            storage.save_session(runtime.session)
+    finally:
+        runtime.lock.release()
+
+
+def _open_doubt_question(
+    runtime: SessionRuntime, window_text: str, audience: str, now: float
+) -> tuple:
+    """(question, concept) about an open doubt worth asking now, or ("",
+    None). Code picks the doubt (student_model.open_doubt); one model call
+    words it. Any failure means the usual way of writing a question."""
+    student = runtime.student
+    if student is None or audience != "teacher":
+        return "", None
+    concept = student.open_doubt(window_text, controller.invited(window_text), now)
+    if concept is None:
+        return "", None
+    concept.reasked = True  # at most once, whatever happens next
+    try:
+        question = question_gen.open_doubt_question(concept.name, concept.doubt_question, concept.doubt, window_text)
+    except question_gen.QuestionUnavailable as exc:
+        log.warning("%s", exc)
+        question = ""
+    session_log.log_event(
+        runtime.session, "open_doubt", concept=concept.name, doubt=concept.doubt, asked=bool(question)
+    )
+    return (question, concept) if question else ("", None)
 
 
 def _precheck(runtime: SessionRuntime, now: float) -> tuple:
@@ -765,6 +861,7 @@ def _held(code: str) -> Dict[str, Any]:
 
 def _agent_tick(runtime: SessionRuntime, session_id: str, now: float) -> Dict[str, Any]:
     _update_doubt(runtime, now)
+    _update_concepts(runtime, now)
     obs, code = _precheck(runtime, now)
     if code:
         return _held(code)
@@ -998,6 +1095,9 @@ def end_session(session_id: str, now: Optional[float] = None) -> Dict[str, Any]:
     runtime = _get_runtime(session_id)
     now = now if now is not None else time.time()
     runtime.session["ended_at"] = now
+    if runtime.student is not None:
+        # Alina's own picture of the unit at the end (Phase 3 keeps it).
+        session_log.log_event(runtime.session, "student_model", **runtime.student.summary())
     session_log.log_event(runtime.session, "session_end")
     storage.save_session(runtime.session)
     report = session_log.generate_report(runtime.session)

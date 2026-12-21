@@ -19,6 +19,7 @@ backend/data/sessions/*.json
 backend/data/lti/
 backend/data/courses/
 backend/data/meetings/
+backend/data/concepts/
 
 # Sentence-transformers model cache if ever downloaded locally
 backend/.model_cache/

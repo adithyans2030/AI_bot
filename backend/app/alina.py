@@ -295,11 +295,13 @@ def _finish(runtime: MeetingRuntime, status: str, error: Optional[str] = None) -
     runtime.stop_event.set()
     with _lock:
         ACTIVE.pop(record["id"], None)
-        BOT_INDEX.pop(record["bot_id"], None)
+        BOT_INDEX.pop(record.get("bot_id"), None)
+    session_id = record.get("session_id")
     try:
-        report = session_manager.end_session(record["session_id"])
+        report = session_manager.end_session(session_id) if session_id else None
     except session_manager.SessionNotFound:
-        report = session_manager.get_report(record["session_id"]) if storage.session_exists(record["session_id"]) else None
+        # Lost from memory (a restart): the report comes from the saved file.
+        report = session_manager.get_report(session_id) if storage.session_exists(session_id) else None
     record.update(status=status, ended_at=time.time())
     if error:
         record["error"] = error
@@ -321,19 +323,39 @@ def _finish(runtime: MeetingRuntime, status: str, error: Optional[str] = None) -
     return record
 
 
+RESTARTED = "The server restarted during this meeting, so Alina left. Start it again."
+
+
 def recover_meetings() -> None:
     """At startup. A meeting that was live when the server stopped can't be
-    resumed (its session was in memory), so it is closed: the bot leaves and
-    its class data is deleted. Unfinished deletions are picked up again."""
+    resumed (its session was in memory), so it is closed, whatever the
+    provider: its report is kept, the bot leaves and any class data it holds
+    is deleted. (A browser bot's Chrome stopped with the server.) Unfinished
+    deletions are picked up again."""
     for record in storage.list_meetings():
+        if record.get("id") in ACTIVE:
+            continue
         state = (record.get("bot_data") or {}).get("state")
-        if state == "held" and record.get("id") not in ACTIVE:
+        if state == "pending":
+            bot_cleanup.enqueue(record["id"])
+        elif state == "held" or record.get("status") in LIVE_STATUSES:
             try:
-                _finish(MeetingRuntime(record), "failed", "The server restarted during this meeting. Start it again.")
+                _close_after_restart(record, held=state == "held")
             except Exception:
                 log.exception("Could not close meeting %s after a restart", record.get("id"))
-        elif state == "pending":
-            bot_cleanup.enqueue(record["id"])
+
+
+def _close_after_restart(record: Dict[str, Any], held: bool) -> None:
+    if not held and record.get("bot_id"):
+        # No cleanup job will make this bot leave, so ask it to now (a bot
+        # from another provider, or one already gone, is left as it is).
+        try:
+            provider = meeting_bot.get_provider()
+            if provider.name == record.get("provider"):
+                provider.leave(record["bot_id"])
+        except Exception as exc:
+            log.warning("After a restart, meeting %s's bot could not be asked to leave: %s", record.get("id"), exc)
+    _finish(MeetingRuntime(record), "failed", RESTARTED)
 
 
 # --- The agent loop ---

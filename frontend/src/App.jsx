@@ -69,6 +69,8 @@ export default function App() {
   // lock), but skipping here avoids piling up redundant in-flight requests
   // at the source.
   const tickInFlightRef = useRef(false);
+  // The class the server lost (see handleLostSession), so it's handled once.
+  const lostSessionRef = useRef(null);
 
   async function reloadUnits() {
     setUnits(await api.listUnits());
@@ -164,6 +166,23 @@ export default function App() {
     }
   }
 
+  // A 404 for the running class means the server restarted (for example
+  // uvicorn --reload after a code change) and no longer has it in memory.
+  // It can't go on, so stop calling it and show what was saved of it.
+  async function handleLostSession(err, lostId) {
+    if (!err || err.status !== 404) return false;
+    if (lostSessionRef.current === lostId) return true;
+    lostSessionRef.current = lostId;
+    setSession((current) => (current && current.sessionId === lostId ? null : current));
+    setSessionStatus("The server restarted, so this class ended. Start a new session to continue.");
+    try {
+      setReport(await api.sessionReport(lostId));
+    } catch {
+      // Nothing saved to show.
+    }
+    return true;
+  }
+
   async function endSession() {
     if (!session) return;
     try {
@@ -172,6 +191,7 @@ export default function App() {
       setSessionStatus("Session ended.");
       setSession(null);
     } catch (err) {
+      if (await handleLostSession(err, session.sessionId)) return;
       setSessionStatus(`Error ending session: ${err.message}`);
     }
   }
@@ -183,6 +203,7 @@ export default function App() {
     try {
       await api.postTranscript(session.sessionId, text, timestamp);
     } catch (err) {
+      if (await handleLostSession(err, session.sessionId)) return;
       setTranscriptEntries((prev) => [
         ...prev,
         { timestamp, text: `[error sending to backend: ${err.message}]` },
@@ -215,6 +236,7 @@ export default function App() {
         setSessionStatus(result.message);
       }
     } catch (err) {
+      if (await handleLostSession(err, session.sessionId)) return;
       setSessionStatus(`Tick error: ${err.message}`);
     } finally {
       tickInFlightRef.current = false;
@@ -232,6 +254,7 @@ export default function App() {
           : null
       );
     } catch (err) {
+      if (await handleLostSession(err, session.sessionId)) return;
       setSessionStatus(`Pause error: ${err.message}`);
     }
   }
@@ -242,6 +265,7 @@ export default function App() {
       const res = await api.addNote(session.sessionId, text);
       setNotesEntries((prev) => [...prev, { timestamp: res.timestamp, text }]);
     } catch (err) {
+      if (await handleLostSession(err, session.sessionId)) return;
       setSessionStatus(`Note error: ${err.message}`);
     }
   }
@@ -264,6 +288,7 @@ export default function App() {
         setCurrentQuestion(last.question);
       }
     } catch (err) {
+      if (await handleLostSession(err, session.sessionId)) return;
       setSessionStatus(`Wrap-up error: ${err.message}`);
     } finally {
       setWrapUpPending(false);

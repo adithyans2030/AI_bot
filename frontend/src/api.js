@@ -28,7 +28,9 @@ async function request(path, options = {}) {
       throw new Error("Your sign-in has expired. Open AI Co-host again from your Moodle course.");
     }
     const detail = await res.text();
-    throw new Error(`${res.status} ${res.statusText}: ${detail}`);
+    const error = new Error(`${res.status} ${res.statusText}: ${detail}`);
+    error.status = res.status; // e.g. 404 for a class the server no longer has
+    throw error;
   }
   return res.json();
 }
@@ -56,6 +58,8 @@ export const api = {
   wrapUp: (sessionId) => post(`/sessions/${sessionId}/wrap-up`),
   addNote: (sessionId, text) => post(`/sessions/${sessionId}/note`, { text }),
   endSession: (sessionId) => post(`/sessions/${sessionId}/end`),
+  // The report of a saved session, also one cut off by a server restart.
+  sessionReport: (sessionId) => get(`/sessions/${sessionId}/report`),
 
   // Alina, the meeting agent.
   coursePage: (courseId) => get(`/lms/courses/${courseId}`),

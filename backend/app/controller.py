@@ -72,6 +72,9 @@ class Observation:
     answer_status: Optional[str] = None
     still_unclear: Optional[str] = None
     follow_up_allowed: bool = False
+    # Alina is still confused about what the teacher is teaching now, from
+    # earlier (student_model.open_doubt). Code's judgement.
+    open_doubt_on_topic: bool = False
 
     @property
     def follow_up_only(self) -> bool:
@@ -207,7 +210,8 @@ SYSTEM_PROMPT = (
     "questions?\", \"does that make sense?\") -> ask_question.\n"
     "5. \"Teacher paused\" is YES and the teacher's last words finish a point "
     "(a complete sentence that explains, defines or gives an example of "
-    "something) -> ask_question. Do not wait to be invited to ask.\n"
+    "something), or \"Still unsure about this topic\" is YES -> ask_question. "
+    "Do not wait to be invited to ask.\n"
     "6. \"Question due\" is YES and the teacher's last words end a complete "
     "sentence -> ask_question.\n"
     "7. \"Long time without a question\" is YES and the teacher has done all "
@@ -252,6 +256,7 @@ def build_user_prompt(obs: Observation) -> str:
     return (
         f"Wrap-up allowed now: {yes(wrap_up_allowed)}\n"
         f"Follow-up allowed: {yes(obs.follow_up_allowed)}\n"
+        f"Still unsure about this topic: {yes(obs.open_doubt_on_topic)}\n"
         f"{doubt_block}"
         f"Teacher paused: {yes(paused)}\n"
         f"Question due: {yes(due)}\n"

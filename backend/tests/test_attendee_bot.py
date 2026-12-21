@@ -520,13 +520,15 @@ def test_restart_resumes_unfinished_deletion(server):
     assert data_state(meeting) == "deleted"
 
 
-def test_restart_leaves_finished_and_other_providers_meetings_alone(server):
+def test_restart_leaves_finished_meetings_alone_and_closes_other_providers_ones(server):
     meeting = start_in_call(server)
     set_state(server, meeting["bot_id"], "ended")
     bot_cleanup.run_due()
     storage.save_meeting({"id": "recall1", "provider": "recall", "status": "in_call", "bot_id": "b"})
     (config.MEETINGS_DIR / "broken.json").write_text("{not json")
     restart()
-    assert bot_cleanup._due == {}
-    assert storage.load_meeting("recall1")["status"] == "in_call"
+    assert bot_cleanup._due == {}  # no class data held by those bots
     assert data_state(meeting) == "deleted"
+    # It can't go on without its session, so it isn't left showing as live.
+    recall = storage.load_meeting("recall1")
+    assert recall["status"] == "failed" and "restarted" in recall["error"]

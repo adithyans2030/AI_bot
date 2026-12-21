@@ -33,6 +33,25 @@ def _read_json(path: Path) -> Dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+# --- Unit concept lists (student_model.py) ---
+
+def concepts_path(unit_id: str) -> Path:
+    return config.CONCEPTS_DIR / f"{_safe_id(unit_id)}.json"
+
+
+def load_concepts(unit_id: str) -> Dict[str, Any]:
+    path = concepts_path(unit_id)
+    try:
+        return _read_json(path) if path.exists() else {}
+    except (OSError, ValueError):
+        return {}  # a broken cache is just listed again
+
+
+def save_concepts(unit_id: str, data: Dict[str, Any]) -> None:
+    config.CONCEPTS_DIR.mkdir(parents=True, exist_ok=True)
+    _write_json(concepts_path(unit_id), data)
+
+
 # --- Units ---
 
 def unit_path(unit_id: str) -> Path:
