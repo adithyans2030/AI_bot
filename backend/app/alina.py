@@ -375,6 +375,7 @@ def step(meeting_id: str, force: bool = False) -> Optional[Dict[str, Any]]:
                 "question": result["question"],
                 "audience": result.get("audience", "teacher"),
                 "source": result.get("source", "notes"),
+                "follow_up": bool(result.get("follow_up")),
                 "reason": result.get("reason"),
                 "why": (result.get("agent") or {}).get("reason"),
                 "delivered": delivered,

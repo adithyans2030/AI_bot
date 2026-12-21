@@ -110,6 +110,32 @@ QUESTION_DUE_SECONDS = int(os.environ.get("QUESTION_DUE_SECONDS", "180"))
 # Hard limits the AI can never override.
 MAX_QUESTIONS_PER_HOUR = int(os.environ.get("MAX_QUESTIONS_PER_HOUR", "6"))
 MIN_SECONDS_BETWEEN_QUESTIONS = int(os.environ.get("MIN_SECONDS_BETWEEN_QUESTIONS", "90"))
+
+# --- Follow-ups (doubts.py): did the teacher's answer clear up Alina's
+# question? If only partly, she may ask ONE follow-up. Agent mode only.
+FOLLOW_UPS_ENABLED = os.environ.get("FOLLOW_UPS", "on").strip().lower() not in ("off", "false", "0", "no")
+# The answer is checked (one model call) once the teacher has said at least
+# this many words after the question...
+ANSWER_MIN_WORDS = int(os.environ.get("ANSWER_MIN_WORDS", "15"))
+# ...and then paused this long, or after this long anyway. If they have said
+# almost nothing by then, the question counts as not yet addressed (no call).
+ANSWER_PAUSE_SECONDS = int(os.environ.get("ANSWER_PAUSE_SECONDS", "4"))
+ANSWER_MAX_WAIT_SECONDS = int(os.environ.get("ANSWER_MAX_WAIT_SECONDS", "150"))
+# Model calls per question at most: a failed check is retried once (after
+# ANSWER_RETRY_SECONDS), and "not yet addressed" is re-checked once after the
+# teacher has said ANSWER_RECHECK_WORDS more. Then the doubt is let go.
+ANSWER_CHECK_ATTEMPTS = int(os.environ.get("ANSWER_CHECK_ATTEMPTS", "2"))
+ANSWER_RETRY_SECONDS = int(os.environ.get("ANSWER_RETRY_SECONDS", "15"))
+ANSWER_RECHECK_WORDS = int(os.environ.get("ANSWER_RECHECK_WORDS", "60"))
+# Follow-ups have their own timing instead of MIN_SECONDS_BETWEEN_QUESTIONS:
+# no sooner than this after the question...
+FOLLOW_UP_MIN_SECONDS = int(os.environ.get("FOLLOW_UP_MIN_SECONDS", "20"))
+# ...no later than this after the answer was checked...
+FOLLOW_UP_WINDOW_SECONDS = int(os.environ.get("FOLLOW_UP_WINDOW_SECONDS", "120"))
+# ...and not once the teacher has said this many more words since the check
+# (the drafted follow-up may be out of date). Follow-ups still count in
+# MAX_QUESTIONS_PER_HOUR.
+FOLLOW_UP_STALE_WORDS = int(os.environ.get("FOLLOW_UP_STALE_WORDS", "60"))
 # Before the first question, the wait is this instead (from the start of the
 # session). Must be well under MATCH_WINDOW_SECONDS, or what the teacher
 # opened with is forgotten before a question about it is allowed.

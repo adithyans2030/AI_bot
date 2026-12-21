@@ -15,7 +15,10 @@ from typing import Any, Dict, List, Optional, Set
 
 import numpy as np
 
-from . import config, controller, ingestion, question_gen, question_quality, retrieval, session_log, slide_vision, storage
+from . import (
+    config, controller, doubts, ingestion, question_gen, question_quality, retrieval, session_log, slide_vision,
+    storage,
+)
 from .pacing import PacingGate
 
 log = logging.getLogger("session_manager")
@@ -78,6 +81,9 @@ class SessionRuntime:
     # Where the last question came from ("notes" | "live"), so the next one
     # tries the other source first (config.LIVE_QUESTIONS).
     last_question_source: Optional[str] = None
+    # Alina's last question to the teacher and whether the answer cleared
+    # it up (doubts.py). Replaced by each new question to the teacher.
+    doubt: Optional[doubts.Doubt] = None
 
 
 ACTIVE_SESSIONS: Dict[str, SessionRuntime] = {}
@@ -409,6 +415,7 @@ def _publish_question(
     agent: Optional[controller.Decision] = None,
     source: str = "notes",
     grounding: Optional[float] = None,
+    follow_up_of: Optional[str] = None,
 ) -> Dict[str, Any]:
     # A question about the live lesson counts towards the notes' coverage
     # only when it is also close to a part of them.
@@ -424,9 +431,14 @@ def _publish_question(
         "audience": audience,
         "source": source,
     }
+    if follow_up_of is not None:
+        fields.update(follow_up=True, follow_up_of=follow_up_of)
     if agent is not None:
         fields["agent_reason"] = agent.reason
     event = session_log.log_event(runtime.session, "question_generated", **fields)
+    if follow_up_of is None and audience == "teacher":
+        # A new doubt of Alina's: the teacher's answer to it will be checked.
+        runtime.doubt = doubts.Doubt(question=question_text, asked_at=now)
     runtime.pacing.note_question_shown(now)
     # Every fired question updates coverage — pacing-triggered, agent-chosen
     # or force=True manual triggers alike, since all go through this path.
@@ -447,6 +459,8 @@ def _publish_question(
         "slide_informed": slide_signal is not None,
         "audience": audience,
     }
+    if follow_up_of is not None:
+        result.update(follow_up=True, follow_up_of=follow_up_of)
     if agent is not None:
         result["agent"] = agent.as_dict()
     return result
@@ -639,6 +653,96 @@ def _observe(runtime: SessionRuntime, now: float) -> controller.Observation:
         recently_asked=_asked_previews(runtime),
         wrap_up_done=runtime.agent_wrap_up_done,
         has_content=bool(window_text.strip() or slide_signal),
+        **_doubt_fields(runtime, now),
+    )
+
+
+# --- Alina's open doubt (doubts.py) ---
+
+
+def _student_spoke_since(runtime: SessionRuntime, when: float) -> bool:
+    """Only whether someone in the class spoke: who or what is never kept."""
+    last = runtime.pacing.last_participant_at
+    return last is not None and last >= when
+
+
+def _doubt_fields(runtime: SessionRuntime, now: float) -> Dict[str, Any]:
+    doubt = runtime.doubt
+    if doubt is None or doubt.closed:
+        return {}  # nothing open: the AI isn't nudged to keep asking about it
+    answer_words = doubts.words_since(runtime.session["transcript"], doubt.asked_at)
+    allowed = config.CONTROLLER_MODE == "agent" and doubts.follow_up_allowed(
+        doubt, now, answer_words, _student_spoke_since(runtime, doubt.asked_at)
+    )
+    return {
+        "open_question": doubt.question,
+        "answer_status": None if doubt.status == doubts.PENDING else doubt.status,
+        "still_unclear": doubt.missing or None,
+        "follow_up_allowed": allowed,
+    }
+
+
+def _update_doubt(runtime: SessionRuntime, now: float) -> None:
+    """Check whether the teacher's answer cleared up Alina's last question,
+    when code says it is time (doubts.check_due): at most one model call,
+    with the session lock held so two ticks never check the same answer."""
+    doubt = runtime.doubt
+    if doubt is None or doubt.closed or runtime.paused or not config.FOLLOW_UPS_ENABLED:
+        return  # with follow-ups off, checking answers would only cost model calls
+    transcript = runtime.session["transcript"]
+    answer_words = doubts.words_since(transcript, doubt.asked_at)
+    silence = max(0.0, now - runtime.pacing.last_speech_at)
+    due = doubts.check_due(doubt, answer_words, silence, now)
+    if due is None or not runtime.lock.acquire(blocking=False):
+        return
+    try:
+        if runtime.doubt is not doubt:
+            return  # replaced meanwhile
+        if due == "no_response":
+            doubts.close_unanswered(doubt, now)
+        else:
+            result = doubts.check_answer(doubt.question, doubts.answer_text(transcript, doubt.asked_at))
+            doubts.apply_check(doubt, result, now, answer_words)
+        session_log.log_event(
+            runtime.session,
+            "doubt_check",
+            question=doubt.question,
+            status=doubt.status,
+            missing=doubt.missing,
+            reason=doubt.reason,
+            follow_up_drafted=bool(doubt.follow_up),
+            model_called=due == "check",
+        )
+        storage.save_session(runtime.session)
+    finally:
+        runtime.lock.release()
+
+
+def _publish_follow_up(runtime: SessionRuntime, now: float, decision: controller.Decision) -> Dict[str, Any]:
+    """Ask the follow-up drafted with the answer check. Not put through the
+    repeat or "already taught" filters (a follow-up is meant to be about the
+    same thing), but still grounded: it must stay on Alina's question and
+    the teacher's answer, or it is dropped."""
+    doubt = runtime.doubt
+    agent_field = {"agent": decision.as_dict()}
+    if doubt is None or not doubt.follow_up:
+        return {"triggered": False, "reason": "no_follow_up", **agent_field}
+    doubt.followed_up = doubt.closed = True  # at most one follow-up per question, asked or not
+    context = f"{doubt.question} {doubts.answer_text(runtime.session['transcript'], doubt.asked_at)}"
+    relevance = question_quality.transcript_relevance(doubt.follow_up, context)
+    if relevance < config.LIVE_MIN_RELEVANCE:
+        session_log.log_event(
+            runtime.session,
+            "question_rejected",
+            reason="follow_up_not_grounded",
+            grounding_score=round(relevance, 3),
+            question=doubt.follow_up,
+        )
+        storage.save_session(runtime.session)
+        return {"triggered": False, "reason": "not_grounded", **agent_field}
+    return _publish_question(
+        runtime, now, doubt.follow_up, [], None, f"agent:{controller.FOLLOW_UP}", "teacher", decision,
+        source="follow_up", follow_up_of=doubt.question,
     )
 
 
@@ -660,6 +764,7 @@ def _held(code: str) -> Dict[str, Any]:
 
 
 def _agent_tick(runtime: SessionRuntime, session_id: str, now: float) -> Dict[str, Any]:
+    _update_doubt(runtime, now)
     obs, code = _precheck(runtime, now)
     if code:
         return _held(code)
@@ -674,7 +779,13 @@ def _agent_tick(runtime: SessionRuntime, session_id: str, now: float) -> Dict[st
             return _held(code)
         runtime.last_decision_at = now
 
-        if controller.invited(obs.recent_transcript):
+        if controller.invited(obs.recent_transcript) and obs.follow_up_allowed:
+            # "Does that make sense?" right after answering Alina, and the
+            # answer left something open: the follow-up is the reply.
+            proposed = controller.Decision(
+                controller.FOLLOW_UP, "The teacher checked if it was clear, and part of it wasn't.", "guardrail"
+            )
+        elif controller.invited(obs.recent_transcript) and not obs.follow_up_only:
             # The class is waiting for questions: no need to ask the AI
             # whether this is a good moment (saves a model call's wait).
             proposed = controller.Decision(
@@ -688,7 +799,8 @@ def _agent_tick(runtime: SessionRuntime, session_id: str, now: float) -> Dict[st
             gate = runtime.pacing.check(now)
             decision = (
                 controller.Decision(
-                    controller.ASK_QUESTION,
+                    # In the cooldown, only the follow-up may be asked.
+                    controller.FOLLOW_UP if obs.follow_up_only else controller.ASK_QUESTION,
                     f"The AI was unavailable, and the pacing rules fired ({gate.reason}).",
                     "fallback",
                 )
@@ -715,6 +827,9 @@ def _agent_tick(runtime: SessionRuntime, session_id: str, now: float) -> Dict[st
         if decision.action == controller.STAY_SILENT:
             return {"triggered": False, "agent": decision.as_dict()}
 
+        if decision.action == controller.FOLLOW_UP:
+            return _publish_follow_up(runtime, now, decision)
+
         if decision.action == controller.RUN_WRAP_UP:
             result = _wrap_up(
                 runtime, now, max_questions=1, trigger_reason="agent:run_wrap_up", agent_reason=decision.reason
@@ -725,6 +840,7 @@ def _agent_tick(runtime: SessionRuntime, session_id: str, now: float) -> Dict[st
                 return {"triggered": False, "reason": result.get("reason", "covered"), "agent": decision.as_dict()}
             runtime.pacing.note_question_shown(now)
             question = result["questions"][0]
+            runtime.doubt = doubts.Doubt(question=question["question"], asked_at=now)
             return {
                 "triggered": True,
                 "reason": "agent:run_wrap_up",

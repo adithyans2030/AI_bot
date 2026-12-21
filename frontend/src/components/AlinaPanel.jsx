@@ -227,6 +227,7 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
                   <span>{item.text}</span>
                   {item.who === "alina" && (
                     <span className="meta">
+                      {item.follow_up ? "Follow-up: the answer left part of her question open. " : ""}
                       {item.audience === "class" ? "To the class. " : ""}
                       {item.why ? `Why now: ${item.why}` : "You asked for this one."}
                       {item.delivered === false ? ` Not delivered: ${item.error}` : ""}

@@ -35,7 +35,8 @@ STAY_SILENT = "stay_silent"
 ASK_QUESTION = "ask_question"
 ASK_THE_CLASS = "ask_the_class"
 RUN_WRAP_UP = "run_wrap_up"
-ACTIONS = (STAY_SILENT, ASK_QUESTION, ASK_THE_CLASS, RUN_WRAP_UP)
+FOLLOW_UP = "follow_up"
+ACTIONS = (STAY_SILENT, ASK_QUESTION, ASK_THE_CLASS, RUN_WRAP_UP, FOLLOW_UP)
 
 # Plain-language explanations for precheck outcomes, shown in the UI.
 PRECHECK_MESSAGES = {
@@ -64,6 +65,19 @@ class Observation:
     recently_asked: List[str] = field(default_factory=list)
     wrap_up_done: bool = False
     has_content: bool = True
+    # Alina's last question to the teacher, and how the answer went
+    # (doubts.py). follow_up_allowed is code's decision: a follow-up is only
+    # possible when it is True.
+    open_question: Optional[str] = None
+    answer_status: Optional[str] = None
+    still_unclear: Optional[str] = None
+    follow_up_allowed: bool = False
+
+    @property
+    def follow_up_only(self) -> bool:
+        """In the cooldown after a question, a follow-up is the only thing
+        Alina may ask."""
+        return self.follow_up_allowed and self.seconds_since_last_question < config.MIN_SECONDS_BETWEEN_QUESTIONS
 
 
 @dataclass
@@ -120,7 +134,8 @@ def precheck(
             config.FIRST_QUESTION_AFTER_SECONDS, config.MIN_SECONDS_BETWEEN_QUESTIONS
         ):
             return "just_started"
-    elif obs.seconds_since_last_question < config.MIN_SECONDS_BETWEEN_QUESTIONS:
+    elif obs.seconds_since_last_question < config.MIN_SECONDS_BETWEEN_QUESTIONS and not obs.follow_up_allowed:
+        # A follow-up has its own timing (doubts.follow_up_allowed).
         return "cooldown"
     if obs.questions_last_hour >= config.MAX_QUESTIONS_PER_HOUR:
         return "budget"
@@ -146,6 +161,12 @@ def validate(decision: Decision, obs: Observation) -> Decision:
     """Veto choices that break a rule. Returns the decision to carry out."""
     if decision.action not in ACTIONS:
         return Decision(STAY_SILENT, "The AI chose an unknown action, so the co-host stays silent.", "guardrail")
+    if decision.action == FOLLOW_UP and not obs.follow_up_allowed:
+        return Decision(STAY_SILENT, "A follow-up isn't allowed now.", "guardrail")
+    if obs.follow_up_only and decision.action not in (FOLLOW_UP, STAY_SILENT):
+        return Decision(
+            STAY_SILENT, "A question was asked recently; only a follow-up to it is allowed this soon.", "guardrail"
+        )
     if decision.action == RUN_WRAP_UP:
         if obs.wrap_up_done:
             return Decision(STAY_SILENT, "Wrap-up already ran this session.", "guardrail")
@@ -171,27 +192,31 @@ SYSTEM_PROMPT = (
     "- ask_the_class: invite the students to answer or discuss something, to get "
     "real students talking.\n"
     "- run_wrap_up: near the end of class, ask about an important part of the unit "
-    "that has not been covered.\n\n"
+    "that has not been covered.\n"
+    "- follow_up: ask the teacher one follow-up about Alina's last question, because "
+    "their answer left part of it unclear. Only when \"Follow-up allowed\" is YES.\n\n"
     "Go through these checks IN ORDER, and use the first one that matches:\n"
     "1. The teacher's last words stop mid-sentence, or they are about to show, "
     "draw, write or read something (\"let me\", \"so here\", \"look at this\") -> "
     "stay_silent. Never interrupt a teacher who is in the middle of something.\n"
     "2. \"Wrap-up allowed now\" is YES and either the teacher says they are "
     "wrapping up or ending the class, or the class is quiet -> run_wrap_up.\n"
-    "3. The teacher's last words ask the class something (\"any doubts?\", \"any "
+    "3. \"Follow-up allowed\" is YES and the teacher has finished answering "
+    "(their last words end a complete sentence) -> follow_up.\n"
+    "4. The teacher's last words ask the class something (\"any doubts?\", \"any "
     "questions?\", \"does that make sense?\") -> ask_question.\n"
-    "4. \"Teacher paused\" is YES and the teacher's last words finish a point "
+    "5. \"Teacher paused\" is YES and the teacher's last words finish a point "
     "(a complete sentence that explains, defines or gives an example of "
     "something) -> ask_question. Do not wait to be invited to ask.\n"
-    "5. \"Question due\" is YES and the teacher's last words end a complete "
+    "6. \"Question due\" is YES and the teacher's last words end a complete "
     "sentence -> ask_question.\n"
-    "6. \"Long time without a question\" is YES and the teacher has done all "
+    "7. \"Long time without a question\" is YES and the teacher has done all "
     "the talking -> ask_the_class.\n"
-    "7. Otherwise -> stay_silent.\n"
+    "8. Otherwise -> stay_silent.\n"
     "Nothing outside the course material.\n"
     "Timing limits, question budgets and student priority are enforced separately; "
     "you only judge whether this moment is a good one.\n\n"
-    'Reply with JSON only, no other text: {"action": "<one of the four>", '
+    'Reply with JSON only, no other text: {"action": "<one of the five>", '
     '"reason": "<one short sentence>"}'
 )
 
@@ -200,15 +225,15 @@ def build_user_prompt(obs: Observation) -> str:
     asked = "\n".join(f"- {q}" for q in obs.recently_asked[-5:]) or "(none yet)"
     slide = obs.slide_title or "(no slide shared)"
     transcript = obs.recent_transcript.strip() or "(nothing said recently)"
-    # The teacher's last few words matter most for checks 2 and 3, and small
+    # The teacher's last few words matter most for checks 2 to 4, and small
     # models attend to them better when they are pulled out separately.
     last_words = " ".join(transcript.split()[-25:])
     # Precomputed yes/no: small models misjudge arithmetic like "10 minutes
     # or fewer left", but follow an explicit flag reliably. Mirrors the
     # code check in validate(), so the AI isn't steered into a veto.
     wrap_up_allowed = not obs.wrap_up_done and obs.minutes_remaining <= config.WRAP_UP_WINDOW_MINUTES
-    # Same for checks 4-6. "Teacher paused" uses the threshold precheck()
-    # consults at, so check 4 can match whenever the AI is asked in a pause.
+    # Same for checks 5-7. "Teacher paused" uses the threshold precheck()
+    # consults at, so check 5 can match whenever the AI is asked in a pause.
     paused = obs.silence_seconds >= config.CONTROLLER_MIN_SILENCE_SECONDS
     due = obs.seconds_since_last_question >= config.QUESTION_DUE_SECONDS
     long_without = obs.seconds_since_last_question >= 8 * 60
@@ -216,8 +241,18 @@ def build_user_prompt(obs: Observation) -> str:
     def yes(flag: bool) -> str:
         return "YES" if flag else "NO"
 
+    doubt_block = ""
+    if obs.open_question:
+        doubt_block = (
+            f"Alina's last question: {obs.open_question}\n"
+            f"Did the teacher's answer clear it up: {(obs.answer_status or 'not checked yet').replace('_', ' ')}"
+            + (f" (still unclear: {obs.still_unclear})" if obs.still_unclear else "")
+            + "\n"
+        )
     return (
         f"Wrap-up allowed now: {yes(wrap_up_allowed)}\n"
+        f"Follow-up allowed: {yes(obs.follow_up_allowed)}\n"
+        f"{doubt_block}"
         f"Teacher paused: {yes(paused)}\n"
         f"Question due: {yes(due)}\n"
         f"Long time without a question: {yes(long_without)}\n"

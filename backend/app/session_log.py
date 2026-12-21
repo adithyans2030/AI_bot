@@ -79,6 +79,13 @@ def generate_report(session: Dict[str, Any]) -> Dict[str, Any]:
     # Audit summary of the AI controller's own behaviour (agent mode):
     # how often it was consulted and what it chose. About the AI only —
     # nothing here describes students.
+    # How the teacher's answer to each of Alina's questions went (the latest
+    # check wins). About Alina's questions only, never about students.
+    answer_status: Dict[str, str] = {}
+    checks = [e for e in session["log"] if e["type"] == "doubt_check"]
+    for check in checks:
+        answer_status[check.get("question", "")] = check.get("status")
+
     decisions = [e for e in session["log"] if e["type"] == "agent_decision"]
     by_action: Dict[str, int] = {}
     for d in decisions:
@@ -89,6 +96,8 @@ def generate_report(session: Dict[str, Any]) -> Dict[str, Any]:
         "fallbacks": sum(1 for d in decisions if d.get("source") == "fallback"),
         "vetoed": sum(1 for e in session["log"] if e["type"] == "agent_veto"),
         "rejected_off_topic": sum(1 for e in session["log"] if e["type"] == "question_rejected"),
+        "answer_checks": sum(1 for c in checks if c.get("model_called")),
+        "follow_ups": sum(1 for q in questions if q.get("follow_up")),
     }
 
     return {
@@ -117,6 +126,8 @@ def generate_report(session: Dict[str, Any]) -> Dict[str, Any]:
                 "wrap_up": q.get("wrap_up", False),
                 "audience": q.get("audience", "teacher"),
                 "agent_reason": q.get("agent_reason"),
+                "follow_up": q.get("follow_up", False),
+                "answer_status": answer_status.get(q["question"]),
             }
             for q in questions
         ],
@@ -154,9 +165,14 @@ def render_report_markdown(report: Dict[str, Any]) -> str:
             slide_tag = " _(slide-informed)_" if q.get("slide_informed") else ""
             wrap_up_tag = " _(wrap-up)_" if q.get("wrap_up") else ""
             class_tag = " _(to the class)_" if q.get("audience") == "class" else ""
-            lines.append(f"- [{q['timestamp_iso']}] {q['question']}{reason}{slide_tag}{wrap_up_tag}{class_tag}")
+            follow_tag = " _(follow-up)_" if q.get("follow_up") else ""
+            lines.append(
+                f"- [{q['timestamp_iso']}] {q['question']}{reason}{slide_tag}{wrap_up_tag}{class_tag}{follow_tag}"
+            )
             if q.get("agent_reason"):
                 lines.append(f"  - Why the AI asked: {q['agent_reason']}")
+            if q.get("answer_status"):
+                lines.append(f"  - The teacher's answer: {q['answer_status'].replace('_', ' ')}")
     else:
         lines.append("- (no questions were generated this session)")
     decisions = report.get("ai_decisions") or {}
@@ -169,6 +185,9 @@ def render_report_markdown(report: Dict[str, Any]) -> str:
             f"- Fallbacks to the pacing rules: {decisions.get('fallbacks', 0)}; "
             f"vetoed by code checks: {decisions.get('vetoed', 0)}; "
             f"questions dropped as off-topic: {decisions.get('rejected_off_topic', 0)}"
+        )
+        lines.append(
+            f"- Answers checked: {decisions.get('answer_checks', 0)}; follow-ups asked: {decisions.get('follow_ups', 0)}"
         )
     lines.append("")
     lines.append(f"## Teacher notes ({len(report['teacher_notes'])})")
