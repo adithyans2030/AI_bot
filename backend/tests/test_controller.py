@@ -234,6 +234,79 @@ def test_off_topic_question_is_dropped(monkeypatch):
         _cleanup("agent-4")
 
 
+LECTURE = (
+    "So TCP is connection oriented. Before any data is sent we do the three way handshake. Then TCP numbers "
+    "every byte with a sequence number and the receiver sends acknowledgements back. If an acknowledgement "
+    "does not come back within the timeout, the sender retransmits the segment."
+)
+ABOUT_THE_LESSON = "How does the sender decide how long the timeout should be before it retransmits a segment?"
+
+
+def test_question_about_the_live_lesson_is_asked(monkeypatch):
+    # The notes are about BSTs; the teacher talks about TCP. A question about
+    # what was said isn't in the notes, but it is on topic for the class.
+    runtime = _quiet_runtime("agent-live")
+    runtime.session["transcript"] = [{"text": LECTURE, "timestamp": 290}]
+    try:
+        _stub_decide(monkeypatch, controller.ASK_QUESTION, "Good moment.")
+        generate = _stub_generate(monkeypatch, ABOUT_THE_LESSON)
+        result = session_manager.tick("agent-live", now=300)
+        assert generate["kwargs"]["sources"] == ("live",)
+        assert result["triggered"] is True and result["source"] == "live"
+        assert runtime.asked_chunk_ids == set()  # says nothing about the notes' coverage
+        assert runtime.last_question_source == "live"
+    finally:
+        _cleanup("agent-live")
+
+
+def test_questions_come_from_the_live_lesson(monkeypatch):
+    runtime = _quiet_runtime("agent-sources")
+    try:
+        assert session_manager._question_sources(runtime, "teacher") == ("live",)
+        assert session_manager._question_sources(runtime, "class") == ("live",)
+        monkeypatch.setattr(config, "LIVE_QUESTIONS", False)
+        assert session_manager._question_sources(runtime, "teacher") == ("notes",)
+    finally:
+        _cleanup("agent-sources")
+
+
+@pytest.mark.parametrize(
+    "words, expected",
+    [
+        ("so that is the three way handshake. Any questions so far?", True),
+        ("and that is how it works. Okay, any doubts?", True),
+        ("so the sender retransmits. Does that make sense?", True),
+        ("is everyone clear on this part", True),
+        ("you might have questions about routing next week, but first the transport layer", False),
+        ("so the sender retransmits the segment after the timeout", False),
+    ],
+)
+def test_invitations_are_recognised(words, expected):
+    assert controller.invited(words) is expected
+
+
+def test_an_invitation_is_answered_after_a_short_pause():
+    args = {"paused": False, "student_speaking": False, "seconds_since_last_decision": None}
+    invited = _obs(silence_seconds=config.INVITED_MIN_SILENCE_SECONDS, seconds_since_last_question=120,
+                   recent_transcript="so that is the handshake. Any questions?")
+    assert controller.precheck(invited, **args) is None
+    plain = _obs(silence_seconds=config.INVITED_MIN_SILENCE_SECONDS, seconds_since_last_question=120)
+    assert controller.precheck(plain, **args) == "teacher_speaking"
+
+
+def test_an_invitation_skips_the_ai_decision(monkeypatch):
+    runtime = _quiet_runtime("agent-invite")
+    runtime.session["transcript"] = [{"text": f"{LECTURE} Any questions so far?", "timestamp": 297}]
+    runtime.pacing.note_speech(297)
+    try:
+        decide = _stub_decide(monkeypatch, controller.STAY_SILENT, "Would have waited.")
+        _stub_generate(monkeypatch, ABOUT_THE_LESSON)
+        result = session_manager.tick("agent-invite", now=300)  # 3 s after the invitation
+        assert result["triggered"] is True and decide["n"] == 0
+    finally:
+        _cleanup("agent-invite")
+
+
 def test_unavailable_ai_falls_back_to_the_pacing_rules(monkeypatch):
     _quiet_runtime("agent-5")
     try:

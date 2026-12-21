@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures
+from concurrent.futures import Future
 import json
 import logging
 import os
@@ -385,6 +386,16 @@ def synthesize(text: str, path: Path) -> None:
 
 
 # --- The bot ---
+
+
+def _voice(message: str) -> str:
+    """A question as speech: base64 WAV. Safe to call from any thread."""
+    wav = config.BROWSER_BOT_PROFILE_DIR.parent / "media" / f"say-{uuid.uuid4().hex[:8]}.wav"
+    try:
+        synthesize(clean_chat(message), wav)
+        return base64.b64encode(wav.read_bytes()).decode("ascii")
+    finally:
+        wav.unlink(missing_ok=True)
 
 
 class BrowserBot(threading.Thread):
@@ -773,13 +784,11 @@ class BrowserBot(threading.Thread):
     def _say(self, message: str) -> None:
         """Unmute, say the question, mute again. Her microphone carries only
         this voice (VOICE_JS), never the computer's real microphone."""
+        self._play(_voice(message))
+
+    def _play(self, audio: str) -> None:
+        """Play a spoken question (base64 WAV) into the meeting."""
         page = self.page
-        wav = config.BROWSER_BOT_PROFILE_DIR.parent / "media" / f"say-{uuid.uuid4().hex[:8]}.wav"
-        try:
-            synthesize(clean_chat(message), wav)
-            audio = base64.b64encode(wav.read_bytes()).decode("ascii")
-        finally:
-            wav.unlink(missing_ok=True)
         unmute = page.locator(MIC_OFF)
         if unmute.count():
             unmute.first.click(timeout=3000)
@@ -807,15 +816,37 @@ class BrowserBot(threading.Thread):
                 if name == "send_chat":
                     if not self.in_call:
                         raise BotProviderError("Alina hasn't been let into the meeting yet.")
-                    if config.BROWSER_BOT_SPEAK:
-                        try:
-                            self._say(*args)
-                        except Exception as exc:  # the chat still carries the question
-                            log.warning("Alina could not say the question out loud: %s", exc)
-                    self._send_chat(*args)
-                future.set_result(None)
+                    self._deliver_question(*args, done=future)
+                if not future.done():
+                    future.set_result(None)
             except Exception as exc:
                 future.set_exception(exc if isinstance(exc, BotProviderError) else BotProviderError(str(exc)))
+
+    def _deliver_question(self, message: str, done: Future) -> None:
+        """Type the question in the chat while its voice is being made (a
+        couple of seconds), then say it. The caller hears back as soon as
+        the chat has it; the voice follows."""
+        voice: Optional[Future] = None
+        if config.BROWSER_BOT_SPEAK:
+            voice = Future()
+
+            def make_voice() -> None:
+                try:
+                    voice.set_result(_voice(message))
+                except Exception as exc:
+                    voice.set_exception(exc)
+
+            threading.Thread(target=make_voice, daemon=True).start()
+        try:
+            self._send_chat(message)
+            done.set_result(None)
+        except Exception as exc:  # the voice may still reach the class
+            done.set_exception(exc if isinstance(exc, BotProviderError) else BotProviderError(str(exc)))
+        if voice is not None:
+            try:
+                self._play(voice.result(timeout=60))
+            except Exception as exc:
+                log.warning("Alina could not say the question out loud: %s", exc)
 
     def _save_page_report(self, why: str) -> None:
         """Once per problem per meeting: Meet's button labels and anything

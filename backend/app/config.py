@@ -100,6 +100,10 @@ CONTROLLER_MODEL = os.environ.get("CONTROLLER_MODEL", LLM_MODEL)
 CONTROLLER_MIN_SILENCE_SECONDS = int(os.environ.get("CONTROLLER_MIN_SILENCE_SECONDS", "6"))
 # ...and at most this often (it is not called on every 5 s poll).
 CONTROLLER_RECONSULT_SECONDS = int(os.environ.get("CONTROLLER_RECONSULT_SECONDS", "20"))
+# When the teacher invites questions ("any questions?"), Alina answers the
+# invitation once they have stopped for this long, without consulting the
+# AI first: the class is waiting, so every second counts.
+INVITED_MIN_SILENCE_SECONDS = int(os.environ.get("INVITED_MIN_SILENCE_SECONDS", "2"))
 # After this long without a question, Alina asks at the next point the
 # teacher finishes, without waiting for a pause or an invitation.
 QUESTION_DUE_SECONDS = int(os.environ.get("QUESTION_DUE_SECONDS", "180"))
@@ -127,6 +131,30 @@ QUESTION_ECHO_SIMILARITY = float(os.environ.get("QUESTION_ECHO_SIMILARITY", "0.9
 # A fact from the notes counts as already said when it is at least this
 # similar to a sentence the teacher just said; no question is asked about it.
 QUESTION_COVERED_SIMILARITY = float(os.environ.get("QUESTION_COVERED_SIMILARITY", "0.80"))
+# What questions are about.
+# "on": what the teacher has just taught in the meeting. The course notes
+#       matching it are given to the model as background, to understand
+#       the lesson, never as something to ask about.
+# "off": a fact from the notes the teacher hasn't said yet (the old way).
+# End-of-class wrap-up questions always come from the notes.
+LIVE_QUESTIONS = os.environ.get("LIVE_QUESTIONS", "on").strip().lower() != "off"
+# How much of the matching notes goes in as background (words).
+LIVE_BACKGROUND_WORDS = int(os.environ.get("LIVE_BACKGROUND_WORDS", "150"))
+# A question closer to the notes than to what was taught (by more than
+# this) is about something not taught yet, and is dropped. Measured on a TCP
+# lesson: taught -0.22 to -0.06, not yet taught +0.08 to +0.15.
+LIVE_NOTES_MARGIN = float(os.environ.get("LIVE_NOTES_MARGIN", "0.0"))
+# ...and so is one using this many words that the notes have but the teacher
+# hasn't said in the meeting ("slow start" in a lesson so far only about
+# the handshake). One such word is allowed: notes share everyday words too.
+LIVE_NOTES_ONLY_TERMS = int(os.environ.get("LIVE_NOTES_ONLY_TERMS", "2"))
+# A lesson-based question needs at least this many words of recent teacher
+# speech to be about...
+LIVE_MIN_WORDS = int(os.environ.get("LIVE_MIN_WORDS", "25"))
+# ...and must be at least this similar (cosine, local embeddings) to what
+# the teacher said in the last MATCH_WINDOW_SECONDS, or it is off-topic.
+# On a TCP lecture, questions about it scored 0.44-0.64, off-topic ones ~0.
+LIVE_MIN_RELEVANCE = float(os.environ.get("LIVE_MIN_RELEVANCE", "0.35"))
 # How much is sent to the model. Short and focused beats long: small models
 # lose the thread, and reading the prompt is most of the waiting time.
 QUESTION_TRANSCRIPT_WORDS = int(os.environ.get("QUESTION_TRANSCRIPT_WORDS", "200"))
@@ -268,7 +296,9 @@ ALLOWED_MEETING_HOSTS = [
     h.strip().lower() for h in os.environ.get("ALLOWED_MEETING_HOSTS", "meet.google.com").split(",") if h.strip()
 ]
 # How often Alina's agent loop runs during a meeting (seconds).
-AGENT_TICK_SECONDS = float(os.environ.get("AGENT_TICK_SECONDS", "5"))
+# Cheap when nothing happens (code checks only), so it runs often: a
+# question is never more than this late.
+AGENT_TICK_SECONDS = float(os.environ.get("AGENT_TICK_SECONDS", "2"))
 # Background loop on by default; tests turn it off and step it by hand.
 AGENT_RUNNER_ENABLED = _env_bool("AGENT_RUNNER_ENABLED", True)
 

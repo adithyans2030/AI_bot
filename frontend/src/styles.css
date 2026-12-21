@@ -1,39 +1,37 @@
 /* MimeBot session workspace (/app).
-   Style: "achromatic ledger" — the chrome holds no colour; ink for text and
-   the one primary action; CHRIST navy only on the live data (the class clock,
-   the suggested question's marker, "running" dots). Cards are white on a
-   blue-grey ground, separated by one hairline, never a shadow.
+   Blue and amber follow the CHRIST Online palette. White cards sit on a
+   pale blue background with fine borders.
 
    Grid: a 240px sidebar beside a fluid canvas with 32px gutters. Every view
    is one title row over a 2fr / 1fr grid with a 16px gap, so the main block
    and its side column share the same two edges on every view.
 
-   Fonts (Fraunces + Source Sans 3) are loaded in index.html, shared with the
-   landing page. Fraunces is kept to the product's wordmark.
+   Heebo is loaded in index.html and shared with the landing page.
 
    Everything is scoped under .app-shell so nothing leaks onto the landing
    page, which shares this bundle. */
 
-body:has(.app-shell) { margin: 0; background: #f2f4f7; }
+body:has(.app-shell) { margin: 0; background: #f3f7fb; }
 
 .app-shell {
-  --ground: #f2f4f7;
+  --ground: #f3f7fb;
   --surface: #ffffff;
   --raised: #f7f8fa;
   --active: #e4e8ee;
   --hover: #eaedf1;
-  --border: #e1e5ea;
+  --border: #dce5ee;
   --rule: #edf0f3;
   --control: #cdd4dd;
-  --text: #111827;
-  --text-2: #3d4653;
-  --muted: #5a6473;      /* 5.9:1 on white */
-  --primary: #111827;
-  --primary-hover: #2b3445;
+  --text: #182b40;
+  --text-2: #354b61;
+  --muted: #52677b;
+  --primary: #0c4d8b;
+  --primary-hover: #073564;
   --secondary: #e7eaee;
   --secondary-hover: #dce0e6;
-  --accent: #052c6b;     /* CHRIST navy, on data only */
-  --accent-soft: #e5ecf7;
+  --accent: #0c4d8b;
+  --accent-soft: #e4eff9;
+  --gold: #d98600;
   --negative: #b4232a;
   --negative-bg: #fdecea;
   --negative-ink: #831c1e;
@@ -50,7 +48,7 @@ body:has(.app-shell) { margin: 0; background: #f2f4f7; }
   min-height: 100vh;
   background: var(--ground);
   color: var(--text);
-  font-family: "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "Heebo", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 15px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
@@ -80,6 +78,8 @@ body:has(.app-shell) { margin: 0; background: #f2f4f7; }
   flex-direction: column;
   gap: 20px;
   padding: 20px 12px 16px;
+  background: #fff;
+  border-top: 4px solid var(--accent);
 }
 
 .app-shell .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; }
@@ -87,7 +87,7 @@ body:has(.app-shell) { margin: 0; background: #f2f4f7; }
   flex: none; width: 34px; height: 34px; border-radius: 50%;
   object-fit: cover; background: #fff; border: 1px solid var(--border);
 }
-.app-shell .brand-name { font-family: "Fraunces", Georgia, serif; font-size: 18px; font-weight: 600; line-height: 1.1; }
+.app-shell .brand-name { font-family: inherit; font-size: 20px; font-weight: 700; color: var(--accent); line-height: 1.1; }
 .app-shell .brand-org { font-size: 12px; color: var(--muted); }
 
 .app-shell .scope {
@@ -102,13 +102,13 @@ body:has(.app-shell) { margin: 0; background: #f2f4f7; }
 .app-shell .nav-item {
   position: relative;
   display: flex; align-items: center; gap: 10px;
-  height: 34px; padding: 0 10px; margin: 0 4px;
+  height: 42px; padding: 0 14px; margin: 0 4px;
   border-radius: var(--radius-control);
   color: var(--text-2); font-size: 14px; text-decoration: none;
 }
 .app-shell .nav-item svg { flex: none; color: var(--muted); }
 .app-shell .nav-item:hover { background: var(--hover); color: var(--text); }
-.app-shell .nav-item.is-active { background: var(--active); color: var(--text); font-weight: 600; }
+.app-shell .nav-item.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 600; box-shadow: inset 3px 0 var(--gold); }
 .app-shell .nav-item.is-active svg { color: var(--text); }
 .app-shell .nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .app-shell .nav-short { display: none; }
@@ -189,7 +189,7 @@ body:has(.app-shell) { margin: 0; background: #f2f4f7; }
   gap: 12px;
   min-height: 30px;
 }
-.app-shell .card-head h2 { font-size: 16px; }
+.app-shell .card-head h2 { font-size: 17px; color: var(--accent); }
 .app-shell .h-aside { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 4px; }
 
 .app-shell .meta { font-size: 13px; color: var(--muted); }
@@ -223,6 +223,7 @@ body:has(.app-shell) { margin: 0; background: #f2f4f7; }
 .app-shell button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .app-shell button.primary { background: var(--primary); color: #fff; }
 .app-shell button.primary:hover:not(:disabled) { background: var(--primary-hover); }
+.app-shell button.secondary { background: #fff; border-color: var(--control); }
 .app-shell button.secondary:hover:not(:disabled) { background: var(--secondary-hover); }
 .app-shell button.small { height: 30px; padding: 0 10px; font-size: 13px; }
 .app-shell button.is-on { background: var(--accent-soft); color: var(--accent); }
@@ -471,7 +472,7 @@ body:has(.app-shell) { margin: 0; background: #f2f4f7; }
     flex: 1; flex-direction: column; justify-content: center; gap: 3px;
     height: 52px; margin: 0; padding: 0 4px; font-size: 12px;
   }
-  .app-shell .nav-item.is-active { background: var(--active); }
+  .app-shell .nav-item.is-active { background: var(--accent-soft); box-shadow: inset 0 3px var(--gold); }
   .app-shell .nav-label { display: none; }
   .app-shell .nav-short { display: inline; }
   .app-shell .nav-live { position: absolute; top: 8px; left: calc(50% + 10px); margin: 0; }
@@ -481,6 +482,8 @@ body:has(.app-shell) { margin: 0; background: #f2f4f7; }
 }
 
 @media (max-width: 600px) {
+  .app-shell button:not(.link):not(.small):not(.collapsible) { min-height: 44px; }
+  .app-shell input[type="text"], .app-shell input[type="number"], .app-shell input[type="time"], .app-shell select { min-height: 44px; }
   .app-shell .view-head { align-items: flex-start; flex-direction: column; gap: 12px; padding-bottom: 4px; }
   .app-shell .view-head h1 { font-size: 22px; }
   .app-shell .card { padding: 16px; }

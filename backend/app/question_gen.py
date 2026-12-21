@@ -12,7 +12,7 @@ drops the ones that aren't fit to ask and picks the best of the rest.
 from __future__ import annotations
 
 import logging
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 from openai import OpenAI
 
@@ -99,6 +99,53 @@ CLASS_SYSTEM_PROMPT = (
     "2: Can anyone explain what happens to the boiling point if we seal the pot so the steam can't escape?"
 )
 
+# Questions about what the Professor has just taught in the meeting. The
+# matching course notes come along as background, to understand the
+# lesson, never as a topic. question_quality.assess_live keeps only
+# questions that stay close to what was taught, not to the notes.
+_LIVE_RULES = (
+    "- The background notes are only to help you understand. NEVER ask about something from "
+    "the notes that the Professor has not talked about yet.\n"
+    "- Focus on the Professor's latest point.\n"
+    "- Don't ask them to repeat what they just explained, and don't answer it yourself.\n"
+    "- ONE sentence of 10 to 28 words, in natural spoken English. No yes/no questions.\n"
+)
+_LIVE_EXAMPLE = (
+    "Example. Background: \"Boiling point depends on air pressure. Pressure cookers raise the "
+    "pressure so food cooks faster. Salt raises the boiling point slightly.\"\n"
+    "The Professor taught: \"Water boils at 100 degrees at sea level. On a mountain it boils at a "
+    "lower temperature, because the air pressure is lower.\"\n"
+)
+LIVE_SYSTEM_PROMPT = (
+    ALINA_PERSONA
+    + "You get what the Professor has just taught in class, and background from the course notes. "
+    "Write 3 different questions you would type in the class chat about what the Professor JUST "
+    "taught. Each one asks why or how something they said works, what happens in a case they "
+    "didn't cover, or how two things they said connect or differ.\n"
+    + _LIVE_RULES
+    + "- Ask with Why, How, What if, What happens or Which.\n"
+    "- Begin only some questions with \"Professor,\" or a short hedge, not every one.\n\n"
+    + _LIVE_EXAMPLE
+    + "1: How does lower air pressure actually make it easier for the water to start boiling?\n"
+    "2: Professor, what would happen to the boiling point in a place below sea level?\n"
+    "3: I might be wrong, but why does the pressure of the air matter for boiling at all?\n"
+    "(Not: \"How do pressure cookers work?\" The Professor hasn't taught that yet.)"
+)
+# The same, when Alina turns to her classmates (ask_the_class).
+LIVE_CLASS_SYSTEM_PROMPT = (
+    ALINA_PERSONA
+    + "You get what the Professor has just taught in class, and background from the course notes. "
+    "Write 3 different prompts that get your CLASSMATES (not the Professor) thinking and talking "
+    "about what the Professor JUST taught.\n"
+    + _LIVE_RULES
+    + "- Speak to the class: \"Can anyone explain why...?\", \"What do you all think happens if...?\"\n"
+    "- Don't address the Professor.\n\n"
+    + _LIVE_EXAMPLE
+    + "1: Can anyone explain why lower air pressure lets water boil at a lower temperature?\n"
+    "2: What do you all think happens to the boiling point in a place below sea level?\n"
+    "3: Can anyone think of why cooking on a mountain might take longer than at sea level?"
+)
+
 
 def _limit_words(text: str, max_words: int, keep: str) -> str:
     words = text.split()
@@ -149,6 +196,121 @@ def build_user_prompt(
     )
 
 
+def latest_point(transcript_window: str, max_words: int = 45) -> str:
+    """The teacher's last sentence or two: what a question should be about."""
+    said = question_quality.sentences(transcript_window)
+    latest = " ".join(said[-2:]) if said else transcript_window
+    return _limit_words(latest, max_words, "end")
+
+
+def background_notes(chunk_texts: List[str]) -> str:
+    """The best-matching notes, cut short: context, not a topic list."""
+    return _limit_words(" ".join(chunk_texts[:2]), config.LIVE_BACKGROUND_WORDS, "start")
+
+
+def build_live_prompt(
+    transcript_window: str,
+    slide_text: Optional[str] = None,
+    previous_questions: Optional[List[str]] = None,
+    background: str = "",
+    audience: str = "teacher",
+) -> str:
+    transcript_block = _limit_words(transcript_window, config.QUESTION_TRANSCRIPT_WORDS, "end")
+    background_block = (
+        f"Background from the course notes (only to help you understand; don't ask about "
+        f"anything here the Professor hasn't taught):\n{background}\n\n"
+        if background.strip()
+        else ""
+    )
+    slide_block = (
+        f"\n\nCurrently visible on the shared slide:\n{_limit_words(slide_text, 80, 'start')}"
+        if slide_text and slide_text.strip()
+        else ""
+    )
+    asked_block = (
+        "\n\nQuestions already asked this session (ask something different):\n"
+        + "\n".join(f"- {q}" for q in previous_questions[-6:])
+        if previous_questions
+        else ""
+    )
+    kind = "prompts for your classmates" if audience == "class" else "questions"
+    return (
+        f"{background_block}"
+        f"What the Professor has taught in the last minute or two:\n{transcript_block}{slide_block}\n\n"
+        f"The Professor's latest point:\n\"{latest_point(transcript_window)}\"{asked_block}\n\n"
+        f"Write 3 {kind} about what the Professor just taught, numbered, one per line, and nothing else."
+    )
+
+
+def warm_up() -> None:
+    """Open the connection to the model (and wake it) before it is needed.
+    Never raises: a failure here just means the first question is slower."""
+    try:
+        get_client().chat.completions.create(
+            model=config.LLM_MODEL, messages=[{"role": "user", "content": "Hi"}], max_tokens=1
+        )
+    except Exception as exc:
+        log.info("Model warm-up failed (the first question may be slow): %s", exc)
+
+
+def _ask_model(system: str, user: str) -> str:
+    try:
+        response = get_client().chat.completions.create(
+            model=config.LLM_MODEL,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            temperature=0.5,
+            max_tokens=220,
+        )
+    except Exception as exc:
+        raise QuestionUnavailable(f"The AI model could not be reached: {exc}") from exc
+    return response.choices[0].message.content or ""
+
+
+def _notes_candidates(
+    chunk_texts: List[str],
+    transcript_window: str,
+    said: str,
+    slide_text: Optional[str],
+    previous: List[str],
+    wrap_up: bool,
+    audience: str,
+) -> List[question_quality.Candidate]:
+    """Questions whose answer is a fact from the notes the teacher hasn't said."""
+    targets = question_quality.pick_targets(chunk_texts, said, previous)
+    if not targets:
+        return []  # nothing unsaid in the notes to ask about; never invent something
+    reply = _ask_model(
+        CLASS_SYSTEM_PROMPT if audience == "class" else SYSTEM_PROMPT,
+        build_user_prompt(targets, transcript_window, slide_text, previous, wrap_up, audience),
+    )
+    parsed = question_quality.parse_candidates(reply, targets)
+    return question_quality.assess(parsed, chunk_texts, said, previous)
+
+
+def _live_candidates(
+    chunk_texts: List[str],
+    transcript_window: str,
+    said: str,
+    slide_text: Optional[str],
+    previous: List[str],
+    audience: str,
+) -> List[question_quality.Candidate]:
+    """Questions about what the teacher has just taught, with the matching
+    notes as background. Kept only if they stay close to what was taught,
+    and closer to it than to the notes (question_quality.assess_live)."""
+    if len(transcript_window.split()) < config.LIVE_MIN_WORDS:
+        return []  # too little taught yet to ask about
+    background = background_notes(chunk_texts)
+    reply = _ask_model(
+        LIVE_CLASS_SYSTEM_PROMPT if audience == "class" else LIVE_SYSTEM_PROMPT,
+        build_live_prompt(transcript_window, slide_text, previous, background, audience),
+    )
+    return question_quality.assess_live(
+        question_quality.parse_candidates(reply), said, previous,
+        background=background, latest=latest_point(transcript_window),
+    )
+
+
 def generate_candidates(
     chunks: List[ScoredChunk],
     transcript_window: str,
@@ -156,37 +318,33 @@ def generate_candidates(
     previous_questions: Optional[List[str]] = None,
     wrap_up: bool = False,
     audience: str = "teacher",
+    sources: Sequence[str] = ("notes",),
 ) -> List[question_quality.Candidate]:
-    """Everything the model proposed for this moment, scored, best first."""
+    """Everything the model proposed for this moment, scored, best first.
+
+    sources: where questions may come from, in the order to try them:
+    "live" (what the teacher has just taught, with the notes as background)
+    and "notes" (a fact from the notes the teacher hasn't said). The next
+    source is tried only if one gives no usable question."""
     previous = list(previous_questions or [])
     chunk_texts = [c.text for c in chunks]
     said = _limit_words(
         " ".join(part for part in (slide_text, transcript_window) if part), config.QUESTION_TRANSCRIPT_WORDS, "end"
     )
-    targets = question_quality.pick_targets(chunk_texts, said, previous)
-    if not targets:
-        return []  # nothing unsaid in the notes to ask about; never invent something
-    try:
-        response = get_client().chat.completions.create(
-            model=config.LLM_MODEL,
-            messages=[
-                {"role": "system", "content": CLASS_SYSTEM_PROMPT if audience == "class" else SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": build_user_prompt(targets, transcript_window, slide_text, previous, wrap_up, audience),
-                },
-            ],
-            temperature=0.5,
-            max_tokens=220,
-        )
-    except Exception as exc:
-        raise QuestionUnavailable(f"The AI model could not be reached: {exc}") from exc
-
-    parsed = question_quality.parse_candidates(response.choices[0].message.content or "", targets)
-    candidates = question_quality.assess(parsed, chunk_texts, said, previous)
-    for c in candidates:
-        log.debug("candidate %.2f %s: %s", c.score, c.problem or "ok", c.text)
-    return candidates
+    tried: List[question_quality.Candidate] = []
+    for source in sources:
+        if source == "live":
+            candidates = _live_candidates(chunk_texts, transcript_window, said, slide_text, previous, audience)
+        else:
+            candidates = _notes_candidates(
+                chunk_texts, transcript_window, said, slide_text, previous, wrap_up, audience
+            )
+        for c in candidates:
+            log.debug("candidate (%s) %.2f %s: %s", c.source, c.score, c.problem or "ok", c.text)
+        if candidates and candidates[0].problem is None:
+            return candidates + tried
+        tried.extend(candidates)
+    return tried
 
 
 def generate_question(
@@ -196,12 +354,16 @@ def generate_question(
     previous_questions: Optional[List[str]] = None,
     wrap_up: bool = False,
     audience: str = "teacher",
+    sources: Sequence[str] = ("notes",),
 ) -> str:
     """The best question for this moment, or "" if none was good enough.
 
     audience="teacher": a student-style question for the teacher (the
     default). audience="class": a prompt inviting the students to answer.
+    sources: see generate_candidates.
     Raises QuestionUnavailable if the model can't be reached."""
-    candidates = generate_candidates(chunks, transcript_window, slide_text, previous_questions, wrap_up, audience)
+    candidates = generate_candidates(
+        chunks, transcript_window, slide_text, previous_questions, wrap_up, audience, sources
+    )
     best = candidates[0] if candidates else None
     return best.text if best is not None and best.problem is None else ""

@@ -80,6 +80,24 @@ class Decision:
 
 # --- Code checks ---
 
+# The teacher inviting questions, in their last few words. Alina answers it
+# straight away (see precheck and session_manager._agent_tick).
+_INVITATION = re.compile(
+    r"\bany (?:more |other |further )?(?:questions?|doubts?|queries)\b"
+    r"|\b(?:questions?|doubts?) so far\b"
+    r"|\b(?:does|did) (?:that|this|it|everyone|everybody) (?:make sense|understand)\b"
+    r"|\bis (?:that|this|it|everything|everyone) (?:clear|ok|okay)\b"
+    r"|\b(?:anyone|anybody) (?:have|has|got) (?:a |any )?(?:questions?|doubts?)\b"
+    r"|\b(?:everyone|everybody|anyone) (?:clear|following|with me)\b"
+    r"|\bclear so far\b",
+    re.IGNORECASE,
+)
+
+
+def invited(transcript: str, last_words: int = 12) -> bool:
+    """Whether the teacher's last words invite questions ("any doubts?")."""
+    return bool(_INVITATION.search(" ".join(transcript.split()[-last_words:])))
+
 
 def precheck(
     obs: Observation,
@@ -106,7 +124,9 @@ def precheck(
         return "cooldown"
     if obs.questions_last_hour >= config.MAX_QUESTIONS_PER_HOUR:
         return "budget"
-    quiet = obs.silence_seconds >= config.CONTROLLER_MIN_SILENCE_SECONDS
+    quiet = obs.silence_seconds >= config.CONTROLLER_MIN_SILENCE_SECONDS or (
+        obs.silence_seconds >= config.INVITED_MIN_SILENCE_SECONDS and invited(obs.recent_transcript)
+    )
     long_gap = obs.seconds_since_last_question >= config.PACING_MAX_INTERVAL_SECONDS
     if not (quiet or long_gap):
         return "teacher_speaking"

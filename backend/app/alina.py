@@ -268,6 +268,9 @@ def start_meeting(
     if config.AGENT_RUNNER_ENABLED:
         runtime.thread = threading.Thread(target=_run, args=(record["id"], runtime.stop_event), daemon=True)
         runtime.thread.start()
+        # The first model call pays for connecting (~5 s, measured); do it
+        # while Alina waits to be let in, not on her first question.
+        threading.Thread(target=session_manager.question_gen.warm_up, daemon=True).start()
     return record
 
 
@@ -371,6 +374,7 @@ def step(meeting_id: str, force: bool = False) -> Optional[Dict[str, Any]]:
                 "timestamp": result.get("timestamp", time.time()),
                 "question": result["question"],
                 "audience": result.get("audience", "teacher"),
+                "source": result.get("source", "notes"),
                 "reason": result.get("reason"),
                 "why": (result.get("agent") or {}).get("reason"),
                 "delivered": delivered,

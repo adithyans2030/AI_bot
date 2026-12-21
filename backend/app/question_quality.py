@@ -83,6 +83,7 @@ class Candidate:
     on_fact: float = 0.0  # similarity to the fact it was written for
     score: float = 0.0
     problem: Optional[str] = None
+    source: str = "notes"  # "notes": a fact from the notes; "live": what the teacher just said
 
 
 def sentences(text: str, min_words: int = 4) -> List[str]:
@@ -302,3 +303,55 @@ def assess(
             c.score = score
 
     return sorted(candidates, key=lambda c: (c.problem is not None, -c.score))
+
+
+def transcript_relevance(question: str, transcript: str) -> float:
+    """How closely a question matches what the teacher said (cosine, local
+    embeddings). The off-topic measure for questions about the live lesson."""
+    if not question.strip() or not transcript.strip():
+        return 0.0
+    vecs = ingestion.embed_texts([transcript, question])
+    return float(retrieval.cosine_similarity(vecs[0], vecs[1:])[0])
+
+
+def assess_live(
+    candidates: List[Candidate],
+    transcript: str,
+    previous_questions: Sequence[str] = (),
+    background: str = "",
+    latest: str = "",
+) -> List[Candidate]:
+    """assess() for questions about what the teacher has just taught. There
+    is no fact behind them, so instead a question must:
+    - stay close to what was taught (LIVE_MIN_RELEVANCE), and
+    - be closer to what was taught than to the background notes
+      (LIVE_NOTES_MARGIN), and not use several of the notes' words that
+      the teacher hasn't said (LIVE_NOTES_ONLY_TERMS): otherwise it is about
+      a part of the notes the teacher hasn't reached ("not_taught_yet").
+    Questions about the teacher's latest point rank first. Repeats and
+    echoes are caught as usual."""
+    for c in candidates:
+        c.source = "live"
+    assessed = assess(candidates, [], transcript, previous_questions)
+    usable = [c for c in assessed if c.problem is None]
+    if usable:
+        vectors = ingestion.embed_texts([c.text for c in usable])
+        notes_sim = (
+            retrieval.cosine_similarity(ingestion.embed_text(background), vectors) if background.strip() else None
+        )
+        latest_sim = retrieval.cosine_similarity(ingestion.embed_text(latest), vectors) if latest.strip() else None
+        notes_only = _stems(background) - _stems(transcript)
+        for i, c in enumerate(usable):
+            if c.relevance < config.LIVE_MIN_RELEVANCE:
+                c.problem = "not_about_the_lesson"
+            elif notes_sim is not None and (
+                float(notes_sim[i]) - c.relevance > config.LIVE_NOTES_MARGIN
+                or len(_stems(c.text) & notes_only) >= config.LIVE_NOTES_ONLY_TERMS
+            ):
+                c.problem = "not_taught_yet"
+            else:
+                # Ranked against each other only, so what was taught leads.
+                c.score += 0.4 * c.relevance
+                if latest_sim is not None:
+                    c.score += 0.3 * float(latest_sim[i])
+    return sorted(assessed, key=lambda c: (c.problem is not None, -c.score))

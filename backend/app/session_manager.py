@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Set
 
 import numpy as np
 
-from . import config, controller, ingestion, question_gen, retrieval, session_log, slide_vision, storage
+from . import config, controller, ingestion, question_gen, question_quality, retrieval, session_log, slide_vision, storage
 from .pacing import PacingGate
 
 log = logging.getLogger("session_manager")
@@ -75,6 +75,9 @@ class SessionRuntime:
     last_failed_at: Optional[float] = None
     # The controller runs wrap-up at most once per session.
     agent_wrap_up_done: bool = False
+    # Where the last question came from ("notes" | "live"), so the next one
+    # tries the other source first (config.LIVE_QUESTIONS).
+    last_question_source: Optional[str] = None
 
 
 ACTIVE_SESSIONS: Dict[str, SessionRuntime] = {}
@@ -404,8 +407,13 @@ def _publish_question(
     reason: str,
     audience: str = "teacher",
     agent: Optional[controller.Decision] = None,
+    source: str = "notes",
+    grounding: Optional[float] = None,
 ) -> Dict[str, Any]:
-    main_chunk_id = _main_chunk_id(runtime, question_text, top_chunks)
+    # A question about the live lesson counts towards the notes' coverage
+    # only when it is also close to a part of them.
+    covers = source == "notes" or (grounding is not None and grounding >= config.MIN_GROUNDING_SCORE)
+    main_chunk_id = _main_chunk_id(runtime, question_text, top_chunks) if covers else None
     about = [main_chunk_id] if main_chunk_id else []
     fields: Dict[str, Any] = {
         "question": question_text,
@@ -414,6 +422,7 @@ def _publish_question(
         "topic_chunk_ids": about,
         "slide_informed": slide_signal is not None,
         "audience": audience,
+        "source": source,
     }
     if agent is not None:
         fields["agent_reason"] = agent.reason
@@ -424,12 +433,14 @@ def _publish_question(
     runtime.asked_chunk_ids.update(about)
     runtime.asked_questions.append(question_text)
     runtime.question_times.append(now)
+    runtime.last_question_source = source
     storage.save_session(runtime.session)
 
     result = {
         "triggered": True,
         "reason": reason,
         "question": question_text,
+        "source": source,
         "timestamp": event["timestamp"],
         "topic_chunks": [{"chunk_id": c.chunk_id, "preview": _chunk_preview(c.text)} for c in top_chunks],
         "ai_label": config.AI_LABEL,
@@ -482,6 +493,7 @@ def _generate_and_publish(
             slide_text=slide_text,
             previous_questions=list(runtime.asked_questions),
             audience=audience,
+            sources=_question_sources(runtime, audience),
         )
         failure = None if question_text else "no_good_question"
     except question_gen.QuestionUnavailable as exc:
@@ -508,10 +520,17 @@ def _generate_and_publish(
         storage.save_session(runtime.session)
         return {"triggered": False, "reason": "participant_spoke", **agent_field}
 
-    # Off-topic guard: a question that can't be traced back to the course
-    # chunks it was based on is dropped, never shown.
-    if check_grounding:
-        score = _grounding_score(runtime, question_text, top_chunks)
+    # Off-topic guard: a question must be about what the teacher just taught
+    # (LIVE_QUESTIONS) or traced back to the course chunks it was based on.
+    # One that is neither is dropped, never shown.
+    score = _grounding_score(runtime, question_text, top_chunks)
+    source = "notes"
+    if (
+        config.LIVE_QUESTIONS
+        and question_quality.transcript_relevance(question_text, window_text) >= config.LIVE_MIN_RELEVANCE
+    ):
+        source = "live"
+    if check_grounding and source == "notes":
         if score < config.MIN_GROUNDING_SCORE:
             session_log.log_event(
                 runtime.session,
@@ -524,7 +543,17 @@ def _generate_and_publish(
             storage.save_session(runtime.session)
             return {"triggered": False, "reason": "not_grounded", **agent_field}
 
-    return _publish_question(runtime, now, question_text, top_chunks, slide_signal, reason, audience, agent)
+    return _publish_question(
+        runtime, now, question_text, top_chunks, slide_signal, reason, audience, agent,
+        source=source, grounding=score,
+    )
+
+
+def _question_sources(runtime: SessionRuntime, audience: str) -> tuple:
+    """Where the next question comes from: with LIVE_QUESTIONS, what the
+    teacher has just taught (the notes are only background), for the
+    teacher and the class alike; otherwise a fact from the notes."""
+    return ("live",) if config.LIVE_QUESTIONS else ("notes",)
 
 
 def tick(session_id: str, now: Optional[float] = None, force: bool = False) -> Dict[str, Any]:
@@ -645,7 +674,14 @@ def _agent_tick(runtime: SessionRuntime, session_id: str, now: float) -> Dict[st
             return _held(code)
         runtime.last_decision_at = now
 
-        proposed = controller.decide(obs)
+        if controller.invited(obs.recent_transcript):
+            # The class is waiting for questions: no need to ask the AI
+            # whether this is a good moment (saves a model call's wait).
+            proposed = controller.Decision(
+                controller.ASK_QUESTION, "The teacher invited questions, so Alina asks one right away.", "guardrail"
+            )
+        else:
+            proposed = controller.decide(obs)
         if proposed is None:
             # Model unreachable or reply unusable: the rules pacing gate
             # decides instead, so the co-host keeps working.

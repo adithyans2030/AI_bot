@@ -10,17 +10,16 @@ import TranscriptPanel from "./components/TranscriptPanel.jsx";
 import CohostPanel, { QuestionLog } from "./components/CohostPanel.jsx";
 import NotesPanel from "./components/NotesPanel.jsx";
 import ReportPanel from "./components/ReportPanel.jsx";
-import { IconClass, IconMeet, IconSchedule, IconUnits } from "./components/Icons.jsx";
 
 // The workspace is four views behind one sidebar. Every view stays mounted
 // and is only hidden when another is open: the transcript keeps the mic and
 // screen share running, and Alina keeps polling her meeting, while the
 // teacher looks at another view.
 const VIEWS = [
-  { id: "class", label: "Live class", short: "Class", Icon: IconClass },
-  { id: "alina", label: "Alina in Meet", short: "Alina", Icon: IconMeet },
-  { id: "schedule", label: "Schedule", short: "Schedule", Icon: IconSchedule },
-  { id: "units", label: "Units", short: "Units", Icon: IconUnits },
+  { id: "class", label: "Live class", short: "Class" },
+  { id: "alina", label: "Alina in Meet", short: "Alina" },
+  { id: "schedule", label: "Schedule", short: "Schedule" },
+  { id: "units", label: "Units", short: "Units" },
 ];
 
 function viewFromHash() {
@@ -314,7 +313,7 @@ export default function App() {
         </div>
 
         <nav className="nav" aria-label="Views">
-          {VIEWS.map(({ id, label, short, Icon }) => (
+          {VIEWS.map(({ id, label, short }) => (
             <a
               key={id}
               href={`#${id}`}
@@ -325,7 +324,6 @@ export default function App() {
                 openView(id);
               }}
             >
-              <Icon />
               <span className="nav-label">{label}</span>
               <span className="nav-short">{short}</span>
               {liveFlags[id] && <span className="nav-live" title="Running now" aria-label="running now" />}
@@ -336,9 +334,6 @@ export default function App() {
         <div className="sidebar-foot">
           {auth && auth.authenticated && (
             <div className="user-row">
-              <span className="avatar" aria-hidden="true">
-                {(auth.name || "?").trim().charAt(0).toUpperCase()}
-              </span>
               <span className="user-name">{auth.name}</span>
             </div>
           )}

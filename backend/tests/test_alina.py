@@ -94,7 +94,8 @@ def test_alina_hears_the_teacher_and_asks_in_the_meeting_chat():
         status = client.get(f"/lms/meetings/{meeting['id']}").json()
         assert status["simulated_chat"][-1] == ON_TOPIC
         asked = status["questions"][0]
-        assert asked["delivered"] is True and asked["why"] == "Teacher asked for doubts."
+        # "any doubts so far?" is an invitation: answered without consulting the AI.
+        assert asked["delivered"] is True and asked["why"] == "The teacher invited questions, so Alina asks one right away."
         assert status["last_decision"]["action"] == "ask_question"
     finally:
         alina.stop_meeting(meeting["id"])

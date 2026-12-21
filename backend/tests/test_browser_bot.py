@@ -188,3 +188,47 @@ def test_long_talk_after_a_question_still_counts_as_recent(setup, monkeypatch): 
     finally:
         alina.stop_meeting(meeting["id"])
         _cleanup(meeting)
+
+
+# --- Delivering a question: chat first, voice right after ---
+
+
+def _delivery_bot(monkeypatch, chat_error=None):
+    from concurrent.futures import Future
+
+    from app import browser_bot, config
+
+    events = []
+    bot = browser_bot.BrowserBot.__new__(browser_bot.BrowserBot)
+    done = Future()
+
+    def send_chat(message):
+        events.append("chat")
+        if chat_error:
+            raise chat_error
+
+    def play(audio):
+        events.append(("voice", audio, done.done()))
+
+    monkeypatch.setattr(config, "BROWSER_BOT_SPEAK", True)
+    monkeypatch.setattr(browser_bot, "_voice", lambda message: f"wav:{message}")
+    monkeypatch.setattr(bot, "_send_chat", send_chat, raising=False)
+    monkeypatch.setattr(bot, "_play", play, raising=False)
+    return bot, done, events
+
+
+def test_question_reaches_the_chat_before_it_is_spoken(monkeypatch):
+    bot, done, events = _delivery_bot(monkeypatch)
+    bot._deliver_question("Why three messages?", done=done)
+    # Typed first; the caller already knew it was delivered when the voice played.
+    assert events == ["chat", ("voice", "wav:Why three messages?", True)]
+    assert done.result() is None
+
+
+def test_question_is_still_spoken_when_the_chat_fails(monkeypatch):
+    from app.meeting_bot import BotProviderError
+
+    bot, done, events = _delivery_bot(monkeypatch, chat_error=BotProviderError("chat is off"))
+    bot._deliver_question("Why three messages?", done=done)
+    assert events == ["chat", ("voice", "wav:Why three messages?", True)]
+    assert isinstance(done.exception(), BotProviderError)
