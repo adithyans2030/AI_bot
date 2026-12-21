@@ -113,6 +113,7 @@ def generate_report(session: Dict[str, Any]) -> Dict[str, Any]:
         "rejected_off_topic": sum(1 for e in session["log"] if e["type"] == "question_rejected"),
         "answer_checks": sum(1 for c in checks if c.get("model_called")),
         "follow_ups": sum(1 for q in questions if q.get("follow_up")),
+        "mistake_checks": sum(1 for q in questions if q.get("misconception")),
     }
 
     return {
@@ -146,6 +147,10 @@ def generate_report(session: Dict[str, Any]) -> Dict[str, Any]:
                 "concept": q.get("concept"),
                 "open_doubt": q.get("source") == "open_doubt",
                 "earlier_class": q.get("earlier_class", False),
+                # Common-mistake checks: the idea she suggested and the correct one.
+                "misconception": q.get("misconception", False),
+                "belief": q.get("belief"),
+                "correct": q.get("correct"),
             }
             for q in questions
         ],
@@ -185,6 +190,7 @@ def render_report_markdown(report: Dict[str, Any]) -> str:
             wrap_up_tag = " _(wrap-up)_" if q.get("wrap_up") else ""
             class_tag = " _(to the class)_" if q.get("audience") == "class" else ""
             follow_tag = " _(follow-up)_" if q.get("follow_up") else ""
+            follow_tag += " _(common-mistake check)_" if q.get("misconception") else ""
             if q.get("open_doubt"):
                 follow_tag += " _(doubt from an earlier class)_" if q.get("earlier_class") else " _(earlier doubt)_"
             lines.append(
@@ -210,6 +216,19 @@ def render_report_markdown(report: Dict[str, Any]) -> str:
         lines.append(
             f"- Answers checked: {decisions.get('answer_checks', 0)}; follow-ups asked: {decisions.get('follow_ups', 0)}"
         )
+    mistakes = [q for q in report["questions"] if q.get("misconception")]
+    if mistakes:
+        lines.append("")
+        lines.append("## Common-mistake checks")
+        lines.append("Alina suggested a mistake students often make, so you could correct it for the class.")
+        for q in mistakes:
+            status = q.get("answer_status")
+            outcome = (
+                "corrected in class" if status == "answered"
+                else "not checked" if status in (None, "unknown", "pending")
+                else "NOT corrected in class: worth going over next time"
+            )
+            lines.append(f"- She suggested: \"{q['belief']}\". The correct idea: \"{q['correct']}\". ({outcome})")
     understanding = report.get("understanding")
     if understanding:
         counts = understanding.get("counts", {})

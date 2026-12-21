@@ -14,11 +14,13 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence
+
+import numpy as np
 
 from openai import OpenAI
 
-from . import config, question_quality
+from . import config, ingestion, question_quality, retrieval
 from .retrieval import ScoredChunk
 
 log = logging.getLogger("question_gen")
@@ -308,6 +310,105 @@ def open_doubt_question(
     if question_quality.transcript_relevance(question, context) < config.LIVE_MIN_RELEVANCE:
         return ""
     return question
+
+
+# Common-mistake checks (misconception questions), only when the teacher has
+# switched them on. The model proposes the mistaken idea and the correct
+# one; code writes the question around it, so it is always a question
+# ("Professor, I think ..., is that right?") and never a claim.
+MISCONCEPTION_SYSTEM_PROMPT = (
+    ALINA_PERSONA
+    + "The Professor has switched on common-mistake checks: now and then you say what you think "
+    "you understood, with a mistake in it that students taking this course often make, so the "
+    "Professor can correct it for the whole class.\n\n"
+    "You get what the Professor has just taught. Write ONE such mistaken idea about the "
+    "Professor's latest point:\n"
+    "- belief: what you think, with the common mistake in it: mixing up two things the Professor "
+    "said, getting a cause, direction or order backwards, or stretching a rule too far. Wrong, "
+    "but believable to a student; never silly, offensive or unsafe. 5 to 20 words, written to "
+    "follow \"I think\" (start in lowercase unless it starts with a name), no question mark.\n"
+    "- correct: what the Professor actually said about it, one sentence.\n"
+    "- Only about what the Professor has said, nothing from outside the lesson.\n"
+    'Reply with JSON only, no other text: {"belief": "...", "correct": "..."}'
+)
+
+_LEADING_I_THINK = re.compile(r"^(?:i\s+think|i\s+believe|i\s+guess)(?:\s+that)?[\s,]+", re.IGNORECASE)
+MISCONCEPTION_BELIEF_WORDS = (5, 20)
+# A belief this close to a sentence the teacher said is just their own words
+# (word for word scored 0.97; real mistakes 0.71-0.77, and a true paraphrase
+# 0.83, so code cannot prove a belief wrong: the answer check sees that).
+MISCONCEPTION_MAX_SIMILARITY_TO_TEACHING = 0.95
+
+
+def build_misconception_prompt(transcript_window: str, background: str, previous: Sequence[str] = ()) -> str:
+    asked = "".join(f"\n- {q}" for q in list(previous)[-6:])
+    return (
+        (f"Background from the course notes (only to help you understand):\n{background}\n\n" if background else "")
+        + f"What the Professor has taught in the last minute or two:\n"
+        f"{_limit_words(transcript_window, config.QUESTION_TRANSCRIPT_WORDS, 'end')}\n\n"
+        f"The Professor's latest point:\n\"{latest_point(transcript_window)}\""
+        + (f"\n\nYour questions so far (don't repeat them):{asked}" if asked else "")
+        + "\n\nWrite the mistaken idea now."
+    )
+
+
+def parse_misconception(text: str) -> Optional[Dict[str, str]]:
+    """{"belief", "correct"} from the model's JSON, cleaned up; None if
+    unusable."""
+    match = re.search(r"\{.*\}", text or "", re.DOTALL)
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(0))
+    except (json.JSONDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    belief = _LEADING_I_THINK.sub("", " ".join(str(data.get("belief") or "").split())).strip().rstrip(".!;,")
+    correct = " ".join(str(data.get("correct") or "").split())
+    low, high = MISCONCEPTION_BELIEF_WORDS
+    if not low <= len(belief.split()) <= high or "?" in belief or len(correct.split()) < 4:
+        return None
+    if belief.casefold().rstrip(".") == correct.casefold().rstrip("."):
+        return None
+    return {"belief": belief, "correct": correct}
+
+
+def misconception_wording(belief: str) -> str:
+    """Code, not the model, makes it a question."""
+    return f"Professor, I think {belief}, is that right?"
+
+
+def misconception_question(
+    transcript_window: str, chunk_texts: Sequence[str] = (), previous_questions: Sequence[str] = ()
+) -> Optional[Dict[str, str]]:
+    """{"question", "belief", "correct"}, or None if there's no good one:
+    the caller then writes a question the usual way. Kept only if the
+    mistake and the correction are both about what the Professor just
+    taught, the belief isn't just the Professor's own sentence, and it isn't
+    a repeat. Raises QuestionUnavailable if the model can't be reached."""
+    if len(transcript_window.split()) < config.LIVE_MIN_WORDS:
+        return None  # too little taught yet
+    background = background_notes(list(chunk_texts))
+    reply = _ask_model(MISCONCEPTION_SYSTEM_PROMPT, build_misconception_prompt(transcript_window, background, previous_questions))
+    found = parse_misconception(reply)
+    if found is None:
+        return None
+    question = misconception_wording(found["belief"])
+    if question_quality.form_problem(question) is not None:
+        return None
+    relevance = question_quality.transcript_relevance
+    if min(relevance(found["belief"], transcript_window), relevance(found["correct"], transcript_window)) < config.LIVE_MIN_RELEVANCE:
+        return None
+    said = question_quality.sentences(transcript_window, min_words=4)
+    belief_vec = ingestion.embed_text(found["belief"])
+    if said and float(np.max(retrieval.cosine_similarity(belief_vec, ingestion.embed_texts(said)))) >= MISCONCEPTION_MAX_SIMILARITY_TO_TEACHING:
+        return None
+    if previous_questions:
+        asked = ingestion.embed_texts(list(previous_questions))
+        if float(np.max(retrieval.cosine_similarity(ingestion.embed_text(question), asked))) >= config.QUESTION_REPEAT_SIMILARITY:
+            return None
+    return {"question": question, **found}
 
 
 def warm_up() -> None:

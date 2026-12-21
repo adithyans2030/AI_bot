@@ -125,6 +125,16 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
 
   const askNow = () => run("ask", async () => setMeeting(await api.askNow(meeting.id)));
 
+  // Common-mistake checks: the course's choice, else the server's default (off).
+  const mistakeChecks = !!(
+    page && (page.settings.misconception_questions ?? page.misconception_questions_default)
+  );
+  const toggleMistakeChecks = (on) =>
+    run("mistakes", async () => {
+      const settings = await api.saveCourseSettings(courseId, { misconception_questions: on });
+      setPage((prev) => ({ ...prev, settings }));
+    });
+
   const togglePause = () =>
     run("pause", async () => {
       await api.setPaused(meeting.session_id, !meeting.paused);
@@ -168,6 +178,25 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
       ? "In the class, paused"
       : STATUS_LABELS[meeting.status] || meeting.status
     : "Not in a class";
+
+  const mistakeToggle = page && (
+    <label className="check-field">
+      <input
+        type="checkbox"
+        checked={mistakeChecks}
+        disabled={!!busy}
+        onChange={(e) => toggleMistakeChecks(e.target.checked)}
+      />
+      <span>
+        Common-mistake checks
+        <span className="hint">
+          Now and then {alinaName} suggests a mistake students often make, always as a question ("Professor, I
+          think …, is that right?"), for you to correct for the class. Off unless you switch it on; the report
+          lists each one and whether it was corrected.
+        </span>
+      </span>
+    </label>
+  );
 
   return (
     <>
@@ -228,6 +257,7 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
                   {item.who === "alina" && (
                     <span className="meta">
                       {item.follow_up ? "Follow-up: the answer left part of her question open. " : ""}
+                      {item.source === "misconception" ? "Common-mistake check: for you to correct. " : ""}
                       {item.audience === "class" ? "To the class. " : ""}
                       {item.why ? `Why now: ${item.why}` : "You asked for this one."}
                       {item.delivered === false ? ` Not delivered: ${item.error}` : ""}
@@ -289,6 +319,7 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
                 {busy === "stop" ? "Leaving…" : "Leave the class"}
               </button>
             </div>
+            {mistakeToggle}
             {meeting.notes && meeting.notes.warning && <p className="status-line">{meeting.notes.warning}</p>}
             {meeting.error && <div className="alert">{meeting.error}</div>}
           </section>
@@ -349,6 +380,7 @@ export default function AlinaPanel({ auth, units, selectedUnitId, browserSession
                     <span aria-hidden="true">min</span>
                   </div>
                 </div>
+                {mistakeToggle}
                 <div className="toolbar">
                   <button className="primary" onClick={start} disabled={!!busy || !!startBlocker}>
                     {busy === "start" ? "Starting…" : practice ? "Start practice class" : "Send Alina"}

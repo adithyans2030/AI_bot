@@ -88,6 +88,10 @@ class SessionRuntime:
     # concept list has loaded (in the background), or when it is off.
     student: Optional[student_model.StudentModel] = None
     concepts_read_at: float = float("-inf")
+    # Common-mistake checks (when the teacher has switched them on): how many
+    # this class, and her questions to the teacher since the last one.
+    mistakes_asked: int = 0
+    since_mistake: int = 0
 
 
 ACTIVE_SESSIONS: Dict[str, SessionRuntime] = {}
@@ -126,6 +130,7 @@ def start_session(
     owner_sub: Optional[str] = None,
     course_id: Optional[str] = None,
     class_minutes: Optional[int] = None,
+    misconceptions: Optional[bool] = None,
 ) -> Dict[str, Any]:
     unit, chunk_ids, chunk_texts, embeddings = _load_unit_arrays(unit_id)
     session_id = uuid.uuid4().hex[:12]
@@ -139,6 +144,8 @@ def start_session(
     session["course_id"] = course_id
     # Planned length, so the controller knows when the class is near its end.
     session["class_minutes"] = class_minutes or config.CLASS_LENGTH_MINUTES
+    # Common-mistake checks: the course's choice, else the default (off).
+    session["misconception_questions"] = config.MISCONCEPTION_QUESTIONS if misconceptions is None else bool(misconceptions)
     storage.save_session(session)
 
     runtime = SessionRuntime(
@@ -462,6 +469,7 @@ def _publish_question(
     grounding: Optional[float] = None,
     follow_up_of: Optional[str] = None,
     concept: Optional[student_model.Concept] = None,
+    mistake: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     # A question about the live lesson counts towards the notes' coverage
     # only when it is also close to a part of them.
@@ -479,6 +487,9 @@ def _publish_question(
     }
     if follow_up_of is not None:
         fields.update(follow_up=True, follow_up_of=follow_up_of)
+    if mistake is not None:
+        # For the teacher's report: what she suggested and the correct idea.
+        fields.update(misconception=True, belief=mistake["belief"], correct=mistake["correct"])
     if agent is not None:
         fields["agent_reason"] = agent.reason
     if concept is None and runtime.student is not None and audience == "teacher":
@@ -494,9 +505,15 @@ def _publish_question(
         runtime.doubt = doubts.Doubt(
             question=question_text, asked_at=now, concept_id=concept.id if concept else None,
             is_follow_up=follow_up_of is not None,
+            belief=mistake["belief"] if mistake else "", correct=mistake["correct"] if mistake else "",
         )
         if runtime.student is not None and follow_up_of is None:
             _log_concept_changes(runtime, runtime.student.note_question(concept, question_text, now))
+    if audience == "teacher" and follow_up_of is None:
+        if mistake is not None:
+            runtime.mistakes_asked, runtime.since_mistake = runtime.mistakes_asked + 1, 0
+        else:
+            runtime.since_mistake += 1
     runtime.pacing.note_question_shown(now)
     # Every fired question updates coverage — pacing-triggered, agent-chosen
     # or force=True manual triggers alike, since all go through this path.
@@ -561,6 +578,10 @@ def _generate_and_publish(
     # Open doubts first (agent mode): something Alina is still confused
     # about, now that the teacher is back on it or invites questions.
     question_text, doubt_concept = ("", None) if manual else _open_doubt_question(runtime, window_text, audience, now)
+    # Then, if the teacher switched them on, now and then a common-mistake check.
+    mistake = None if manual or question_text else _mistake_question(runtime, window_text, top_chunks, audience)
+    if mistake is not None:
+        question_text = mistake["question"]
     failure = None
     if not question_text:
         try:
@@ -609,6 +630,8 @@ def _generate_and_publish(
         source = "live"
     if doubt_concept is not None:
         source = "open_doubt"  # already checked against the doubt (open_doubt_question)
+    if mistake is not None:
+        source = "misconception"  # already checked against what was taught (misconception_question)
     if check_grounding and source == "notes":
         if score < config.MIN_GROUNDING_SCORE:
             session_log.log_event(
@@ -624,7 +647,7 @@ def _generate_and_publish(
 
     return _publish_question(
         runtime, now, question_text, top_chunks, slide_signal, reason, audience, agent,
-        source=source, grounding=score, concept=doubt_concept,
+        source=source, grounding=score, concept=doubt_concept, mistake=mistake,
     )
 
 
@@ -773,7 +796,8 @@ def _update_doubt(runtime: SessionRuntime, now: float) -> None:
         if due == "no_response":
             doubts.close_unanswered(doubt, now)
         else:
-            result = doubts.check_answer(doubt.question, doubts.answer_text(transcript, doubt.asked_at))
+            note = doubts.misconception_note(doubt.belief, doubt.correct) if doubt.belief else ""
+            result = doubts.check_answer(doubt.question, doubts.answer_text(transcript, doubt.asked_at), note)
             doubts.apply_check(doubt, result, now, answer_words)
         if runtime.student is not None:
             concept = runtime.student.get(doubt.concept_id)
@@ -997,6 +1021,44 @@ def _agent_tick(runtime: SessionRuntime, session_id: str, now: float) -> Dict[st
         )
     finally:
         runtime.lock.release()
+
+
+def set_misconceptions(session_id: str, on: bool) -> None:
+    """The teacher switched common-mistake checks on or off mid-class."""
+    runtime = _get_runtime(session_id)
+    if bool(runtime.session.get("misconception_questions")) != on:
+        runtime.session["misconception_questions"] = on
+        session_log.log_event(runtime.session, "setting_changed", misconception_questions=on)
+        storage.save_session(runtime.session)
+
+
+def _mistake_due(runtime: SessionRuntime, audience: str) -> bool:
+    """Whether her next question to the teacher may be a common-mistake
+    check: switched on, few enough this class, and not too often."""
+    return (
+        bool(runtime.session.get("misconception_questions"))
+        and audience == "teacher"
+        and runtime.mistakes_asked < config.MISCONCEPTION_MAX_PER_CLASS
+        and runtime.since_mistake >= config.MISCONCEPTION_EVERY - 1
+    )
+
+
+def _mistake_question(
+    runtime: SessionRuntime, window_text: str, top_chunks: List[retrieval.ScoredChunk], audience: str
+) -> Optional[Dict[str, str]]:
+    """A common-mistake check if one is due and a good one comes up, else
+    None (the question is then written the usual way)."""
+    if not _mistake_due(runtime, audience):
+        return None
+    try:
+        found = question_gen.misconception_question(
+            window_text, [c.text for c in top_chunks], list(runtime.asked_questions)
+        )
+    except question_gen.QuestionUnavailable as exc:
+        log.warning("%s", exc)
+        found = None
+    session_log.log_event(runtime.session, "misconception", asked=found is not None)
+    return found
 
 
 def set_paused(session_id: str, paused: bool) -> Dict[str, Any]:

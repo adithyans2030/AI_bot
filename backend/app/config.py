@@ -179,6 +179,17 @@ MEMORY_DOUBT_CLASSES = int(os.environ.get("MEMORY_DOUBT_CLASSES", "2"))
 MEMORY_MATCH_SIMILARITY = float(os.environ.get("MEMORY_MATCH_SIMILARITY", "0.75"))
 # Notes (units) remembered per course; the oldest is dropped first.
 MEMORY_MAX_UNITS = int(os.environ.get("MEMORY_MAX_UNITS", "5"))
+# --- Common-mistake checks (misconception questions). Off by default. ---
+# Now and then Alina says what she thinks she understood, with a common
+# student mistake in it, always as a question ("Professor, I think ..., is
+# that right?"), so the teacher can correct it for the whole class. The
+# teacher switches it on per course in Alina's panel; this is the default for
+# courses that haven't chosen, and for the Live class page.
+MISCONCEPTION_QUESTIONS = os.environ.get("MISCONCEPTION_QUESTIONS", "off").strip().lower() in ("on", "true", "1", "yes")
+# At most one in every this many of her questions to the teacher...
+MISCONCEPTION_EVERY = int(os.environ.get("MISCONCEPTION_EVERY", "3"))
+# ...and at most this many per class.
+MISCONCEPTION_MAX_PER_CLASS = int(os.environ.get("MISCONCEPTION_MAX_PER_CLASS", "2"))
 # Before the first question, the wait is this instead (from the start of the
 # session). Must be well under MATCH_WINDOW_SECONDS, or what the teacher
 # opened with is forgotten before a question about it is allowed.

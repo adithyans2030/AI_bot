@@ -219,6 +219,7 @@ def start_meeting(
         owner_sub=user.sub if user.authenticated else None,
         course_id=course_id,
         class_minutes=class_minutes or settings.get("class_minutes"),
+        misconceptions=settings.get("misconception_questions"),  # None: the default (off)
     )
 
     # 3. Alina joins.

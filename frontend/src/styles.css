@@ -240,6 +240,9 @@ body:has(.app-shell) { margin: 0; background: #f3f7fb; }
 
 .app-shell .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .app-shell .field--narrow { max-width: 140px; }
+.app-shell .check-field { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.app-shell .check-field input { margin-top: 3px; flex: none; width: 16px; height: 16px; }
+.app-shell .check-field .hint { display: block; font-weight: 400; margin-top: 2px; max-width: 64ch; }
 .app-shell label { font-size: 13px; font-weight: 600; color: var(--text-2); }
 
 .app-shell input[type="text"], .app-shell input[type="number"], .app-shell input[type="time"],

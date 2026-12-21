@@ -64,6 +64,10 @@ class Doubt:
     # A follow-up's own answer is checked too, to update the concept, but it
     # never leads to a second follow-up.
     is_follow_up: bool = False
+    # A common-mistake check (misconception question): the mistaken idea she
+    # suggested and the correct one. "answered" then means corrected.
+    belief: str = ""
+    correct: str = ""
 
     def as_dict(self) -> Dict[str, Any]:
         return {"question": self.question, "status": self.status, "missing": self.missing}
@@ -191,7 +195,18 @@ def parse_check(text: str) -> Optional[CheckResult]:
     )
 
 
-def check_answer(question: str, answer: str) -> Optional[CheckResult]:
+def misconception_note(belief: str, correct: str) -> str:
+    """Added to the check of a common-mistake question, so that an answer
+    that agrees with the mistake never counts as answered."""
+    return (
+        "\n\nNote: this question was a deliberate check of a common mistake, switched on by the "
+        f"Professor. Alina suggested: \"{belief}\". The correct idea: \"{correct}\". "
+        "answered means the Professor said it is not right and explained the correct idea. If the "
+        "Professor agreed with it or didn't say whether it is right, it is not_answered."
+    )
+
+
+def check_answer(question: str, answer: str, note: str = "") -> Optional[CheckResult]:
     """One model call. None if the model is unreachable or its reply is
     unusable: then no follow-up, and the class goes on as before."""
     from .question_gen import get_client  # same client, model and timeout as the rest
@@ -201,7 +216,7 @@ def check_answer(question: str, answer: str) -> Optional[CheckResult]:
             model=config.CONTROLLER_MODEL,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": build_user_prompt(question, answer)},
+                {"role": "user", "content": build_user_prompt(question, answer) + note},
             ],
             temperature=0.2,
             max_tokens=200,

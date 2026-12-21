@@ -394,3 +394,37 @@ def test_a_bot_that_cannot_be_reached_after_a_restart_does_not_stop_the_cleanup(
     _restart()
     for meeting_id in (first["id"], "other"):
         assert storage.load_meeting(meeting_id)["status"] == "failed"
+
+
+# --- Common-mistake checks: the teacher's switch ---
+
+
+def test_common_mistake_checks_are_off_until_the_teacher_switches_them_on():
+    page = client.get(f"/lms/courses/{COURSE_ID}").json()
+    assert page["misconception_questions_default"] is False
+    assert "misconception_questions" not in page["settings"]
+    meeting = _start()
+    try:
+        assert session_manager.ACTIVE_SESSIONS[meeting["session_id"]].session["misconception_questions"] is False
+    finally:
+        client.post(f"/lms/meetings/{meeting['id']}/stop")
+        _cleanup(meeting)
+
+
+def test_the_teachers_switch_is_saved_for_the_course_and_reaches_a_running_class():
+    saved = client.put(f"/lms/courses/{COURSE_ID}/settings", json={"misconception_questions": True}).json()
+    assert saved["misconception_questions"] is True
+    meeting = _start()
+    try:
+        session = session_manager.ACTIVE_SESSIONS[meeting["session_id"]].session
+        assert session["misconception_questions"] is True
+        # Switched off mid-class: takes effect at once.
+        client.put(f"/lms/courses/{COURSE_ID}/settings", json={"misconception_questions": False})
+        assert session["misconception_questions"] is False
+        assert [e["misconception_questions"] for e in session["log"] if e["type"] == "setting_changed"] == [False]
+        # Other settings saved later leave it as it is.
+        client.put(f"/lms/courses/{COURSE_ID}/settings", json={"class_minutes": 45})
+        assert client.get(f"/lms/courses/{COURSE_ID}").json()["settings"]["misconception_questions"] is False
+    finally:
+        client.post(f"/lms/meetings/{meeting['id']}/stop")
+        _cleanup(meeting)

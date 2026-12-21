@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import alina, auth, autopilot, config, course_sync, storage
+from . import alina, auth, autopilot, config, course_sync, session_manager, storage
 from .auth import User, require_teacher
 from .moodle import MoodleError
 
@@ -33,6 +33,8 @@ class CourseSettingsRequest(BaseModel):
     timetable: Optional[List[Dict[str, Any]]] = Field(default=None, max_length=30)
     # ... and words that mark this course's events in Alina's calendar.
     calendar_keywords: Optional[List[str]] = Field(default=None, max_length=10)
+    # Common-mistake checks (misconception questions): off unless switched on.
+    misconception_questions: Optional[bool] = None
 
 
 class StartMeetingRequest(BaseModel):
@@ -87,6 +89,8 @@ def course_page(course_id: str, user: User = Depends(require_teacher)):
         "alina_name": config.ALINA_NAME,
         "moodle_configured": bool(config.MOODLE_URL and config.MOODLE_WS_TOKEN),
         "meeting_bot_provider": config.MEETING_BOT_PROVIDER,
+        # Used while the course hasn't chosen (settings.misconception_questions).
+        "misconception_questions_default": config.MISCONCEPTION_QUESTIONS,
     }
 
 
@@ -112,7 +116,17 @@ def update_course_settings(course_id: str, req: CourseSettingsRequest, user: Use
             raise HTTPException(400, "Save the course's Google Meet link too: Alina joins the timetable's classes there.")
     if req.calendar_keywords is not None:
         settings["calendar_keywords"] = [k.strip()[:60] for k in req.calendar_keywords if k.strip()]
+    if req.misconception_questions is not None:
+        settings["misconception_questions"] = req.misconception_questions
     storage.save_course_settings(course_id, settings)
+    if req.misconception_questions is not None:
+        # Takes effect in a class that is already running, too.
+        active = alina.active_meeting_for_course(course_id)
+        if active is not None:
+            try:
+                session_manager.set_misconceptions(active["session_id"], req.misconception_questions)
+            except session_manager.SessionNotFound:
+                pass
     return settings
 
 
