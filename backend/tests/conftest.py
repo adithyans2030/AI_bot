@@ -29,3 +29,11 @@ def no_live_model(monkeypatch):
 
     monkeypatch.setattr(question_gen, "get_client", lambda: _NoLiveModel())
     monkeypatch.setattr(slide_vision, "get_client", lambda: _NoLiveModel())
+
+
+@pytest.fixture(autouse=True)
+def alinas_own_files_in_a_temporary_folder(monkeypatch, tmp_path):
+    """The concept cache and Alina's memory of earlier classes are written
+    by ordinary class code (end_session): never to the real data folder."""
+    monkeypatch.setattr(config, "CONCEPTS_DIR", tmp_path / "concepts")
+    monkeypatch.setattr(config, "MEMORY_DIR", tmp_path / "memory")

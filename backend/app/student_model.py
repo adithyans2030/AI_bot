@@ -50,13 +50,18 @@ class Concept:
     doubt_question: str = ""  # her question that left it unclear
     doubt_since: Optional[float] = None
     reasked: bool = False  # an open doubt is asked about again at most once
+    earlier_class: bool = False  # the open doubt is remembered from an earlier class
+    classes_open: int = 0  # how many earlier classes it has stayed open (course_memory.py)
 
     @property
     def text(self) -> str:
         return f"{self.name}. {self.summary}"
 
     def as_dict(self) -> Dict[str, Any]:
-        return {"id": self.id, "name": self.name, "state": self.state, "doubt": self.doubt or None}
+        return {
+            "id": self.id, "name": self.name, "state": self.state, "doubt": self.doubt or None,
+            "earlier_class": self.earlier_class and bool(self.doubt),
+        }
 
 
 # --- Listing the concepts (once per unit) ---

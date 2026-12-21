@@ -163,6 +163,22 @@ CONCEPT_SETTLE_SECONDS = int(os.environ.get("CONCEPT_SETTLE_SECONDS", "5"))
 # invites questions.
 OPEN_DOUBT_MIN_SECONDS = int(os.environ.get("OPEN_DOUBT_MIN_SECONDS", "180"))
 OPEN_DOUBT_RELEVANCE = float(os.environ.get("OPEN_DOUBT_RELEVANCE", "0.55"))
+# --- Memory across classes (course_memory.py). With the concept list only. ---
+# At the end of a class Alina saves a short summary of her own state, per
+# course and notes: which concepts she understood and her open doubts. The
+# next class on those notes starts from it. Nothing about students, and no
+# model calls. MEMORY=off turns it off.
+MEMORY_ENABLED = os.environ.get("MEMORY", "on").strip().lower() not in ("off", "false", "0", "no")
+# At most this many open doubts are kept...
+MEMORY_MAX_DOUBTS = int(os.environ.get("MEMORY_MAX_DOUBTS", "5"))
+# ...each carried to at most this many later classes, then let go.
+MEMORY_DOUBT_CLASSES = int(os.environ.get("MEMORY_DOUBT_CLASSES", "2"))
+# A remembered concept is matched to this class's by name, or, if the notes
+# changed and the concepts were listed again, if its name and summary are at
+# least this similar (own concept 0.53-0.94, any other at most 0.69).
+MEMORY_MATCH_SIMILARITY = float(os.environ.get("MEMORY_MATCH_SIMILARITY", "0.75"))
+# Notes (units) remembered per course; the oldest is dropped first.
+MEMORY_MAX_UNITS = int(os.environ.get("MEMORY_MAX_UNITS", "5"))
 # Before the first question, the wait is this instead (from the start of the
 # session). Must be well under MATCH_WINDOW_SECONDS, or what the teacher
 # opened with is forgotten before a question about it is allowed.
@@ -236,6 +252,8 @@ COURSES_DIR = DATA_DIR / "courses"
 MEETINGS_DIR = DATA_DIR / "meetings"
 # Each unit's concept list (student_model.py), cached until its notes change.
 CONCEPTS_DIR = DATA_DIR / "concepts"
+# Alina's own state at the end of each class, per course (course_memory.py).
+MEMORY_DIR = DATA_DIR / "memory"
 
 # --- Authentication (Moodle LTI 1.3) ---
 # Off by default so local development and the test suite work without a

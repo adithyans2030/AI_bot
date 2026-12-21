@@ -52,6 +52,26 @@ def save_concepts(unit_id: str, data: Dict[str, Any]) -> None:
     _write_json(concepts_path(unit_id), data)
 
 
+# --- Alina's memory across classes (course_memory.py) ---
+
+def memory_path(course_key: str) -> Path:
+    return config.MEMORY_DIR / f"{_safe_id(course_key)}.json"
+
+
+def load_memory(course_key: str) -> Dict[str, Any]:
+    path = memory_path(course_key)
+    try:
+        data = _read_json(path) if path.exists() else {}
+    except (OSError, ValueError):
+        return {}  # a broken file: Alina starts afresh
+    return data if isinstance(data, dict) else {}
+
+
+def save_memory(course_key: str, data: Dict[str, Any]) -> None:
+    config.MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+    _write_json(memory_path(course_key), data)
+
+
 # --- Units ---
 
 def unit_path(unit_id: str) -> Path:

@@ -92,6 +92,14 @@ def generate_report(session: Dict[str, Any]) -> Dict[str, Any]:
     understanding = (
         {"counts": snapshots[-1].get("counts", {}), "concepts": snapshots[-1].get("concepts", [])} if snapshots else None
     )
+    # What she started from and kept for next time (course_memory.py).
+    if understanding is not None:
+        for kind, key in (("memory_loaded", "remembered"), ("memory_saved", "saved_for_next_class")):
+            found = [e for e in session["log"] if e["type"] == kind]
+            understanding[key] = (
+                {"understood": found[-1].get("understood", 0), "open_doubts": found[-1].get("open_doubts", 0)}
+                if found else None
+            )
 
     decisions = [e for e in session["log"] if e["type"] == "agent_decision"]
     by_action: Dict[str, int] = {}
@@ -137,6 +145,7 @@ def generate_report(session: Dict[str, Any]) -> Dict[str, Any]:
                 "answer_status": answer_status.get(q["question"]),
                 "concept": q.get("concept"),
                 "open_doubt": q.get("source") == "open_doubt",
+                "earlier_class": q.get("earlier_class", False),
             }
             for q in questions
         ],
@@ -176,7 +185,8 @@ def render_report_markdown(report: Dict[str, Any]) -> str:
             wrap_up_tag = " _(wrap-up)_" if q.get("wrap_up") else ""
             class_tag = " _(to the class)_" if q.get("audience") == "class" else ""
             follow_tag = " _(follow-up)_" if q.get("follow_up") else ""
-            follow_tag += " _(earlier doubt)_" if q.get("open_doubt") else ""
+            if q.get("open_doubt"):
+                follow_tag += " _(doubt from an earlier class)_" if q.get("earlier_class") else " _(earlier doubt)_"
             lines.append(
                 f"- [{q['timestamp_iso']}] {q['question']}{reason}{slide_tag}{wrap_up_tag}{class_tag}{follow_tag}"
             )
@@ -213,6 +223,16 @@ def render_report_markdown(report: Dict[str, Any]) -> str:
             if concept.get("state") == "confused":
                 doubt = f" (still unclear: {concept['doubt']})" if concept.get("doubt") else ""
                 lines.append(f"- Confused: {concept['name']}{doubt}")
+        remembered, saved = understanding.get("remembered"), understanding.get("saved_for_next_class")
+        if remembered:
+            lines.append(
+                f"- Started from earlier classes: {remembered['understood']} understood, "
+                f"{remembered['open_doubts']} open doubts"
+            )
+        if saved:
+            lines.append(
+                f"- Kept for the next class: {saved['understood']} understood, {saved['open_doubts']} open doubts"
+            )
     lines.append("")
     lines.append(f"## Teacher notes ({len(report['teacher_notes'])})")
     if report["teacher_notes"]:

@@ -249,22 +249,26 @@ def build_live_prompt(
 # on the topic or invites questions. JSON, so the reply is checked by code.
 OPEN_DOUBT_SYSTEM_PROMPT = (
     ALINA_PERSONA
-    + "Earlier in this class you asked the Professor something, and part of it is still unclear "
-    "to you. Write ONE question to clear up that doubt now, connected to what the Professor is "
-    "saying now.\n"
+    + "Earlier you asked the Professor something (in this class, or in an earlier class if the "
+    "prompt says so), and part of it is still unclear to you. Write ONE question to clear up "
+    "that doubt now, connected to what the Professor is saying now.\n"
     "- Say it is about something from earlier, e.g. start with \"Professor, going back to\" or "
-    "\"Sorry, earlier I asked about\".\n"
+    "\"Sorry, earlier I asked about\"; for an earlier class, \"Professor, in the last class I "
+    "asked about\".\n"
     "- Only about your doubt and what the Professor has said. Don't answer it yourself.\n"
     "- ONE sentence of 10 to 30 words, ending with a question mark. No yes/no questions.\n"
     'Reply with JSON only, no other text: {"question": "<the question>"}'
 )
 
 
-def build_open_doubt_prompt(topic: str, earlier_question: str, still_unclear: str, transcript_window: str) -> str:
+def build_open_doubt_prompt(
+    topic: str, earlier_question: str, still_unclear: str, transcript_window: str, earlier_class: bool = False
+) -> str:
     said = _limit_words(transcript_window, config.QUESTION_TRANSCRIPT_WORDS, "end") or "(nothing just now)"
+    when = "in an earlier class" if earlier_class else "earlier in this class"
     return (
         f"The topic: {topic}\n"
-        f"Your earlier question: {earlier_question}\n"
+        f"Your earlier question ({when}): {earlier_question or '(not kept)'}\n"
         f"What is still unclear to you: {still_unclear}\n\n"
         f"What the Professor is saying now:\n{said}\n\n"
         "Write the question now."
@@ -286,13 +290,16 @@ def parse_open_doubt_question(text: str) -> str:
     return question if question_quality.form_problem(question) is None else ""
 
 
-def open_doubt_question(topic: str, earlier_question: str, still_unclear: str, transcript_window: str) -> str:
+def open_doubt_question(
+    topic: str, earlier_question: str, still_unclear: str, transcript_window: str, earlier_class: bool = False
+) -> str:
     """A question about an open doubt, kept only if it stays on the doubt and
     what the Professor said (LIVE_MIN_RELEVANCE). "" if none: the caller
     then writes a question the usual way. Raises QuestionUnavailable if the
     model can't be reached."""
     reply = _ask_model(
-        OPEN_DOUBT_SYSTEM_PROMPT, build_open_doubt_prompt(topic, earlier_question, still_unclear, transcript_window)
+        OPEN_DOUBT_SYSTEM_PROMPT,
+        build_open_doubt_prompt(topic, earlier_question, still_unclear, transcript_window, earlier_class),
     )
     question = parse_open_doubt_question(reply)
     if not question:

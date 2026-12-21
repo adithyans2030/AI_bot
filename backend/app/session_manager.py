@@ -17,7 +17,7 @@ import numpy as np
 
 from . import (
     config, controller, doubts, ingestion, question_gen, question_quality, retrieval, session_log, slide_vision,
-    storage, student_model,
+    storage, student_model, course_memory,
 )
 from .pacing import PacingGate
 
@@ -159,10 +159,38 @@ def _load_student_model(runtime: SessionRuntime, unit_id: str) -> None:
     try:
         concepts = student_model.unit_concepts(unit_id, runtime.chunk_ids, runtime.chunk_texts)
         if concepts:
-            runtime.student = student_model.StudentModel(concepts)
+            student = student_model.StudentModel(concepts)
+            if config.MEMORY_ENABLED:
+                _remember(runtime, student, unit_id)
+            runtime.student = student  # only once it is complete
             session_log.log_event(runtime.session, "concepts_loaded", count=len(concepts))
     except Exception:  # Alina just works without her concept list
         log.exception("Couldn't load the unit's concepts")
+
+
+def _remember(runtime: SessionRuntime, student: student_model.StudentModel, unit_id: str) -> None:
+    """Start from what Alina remembers of earlier classes on these notes
+    (course_memory.py). A failure only means she starts afresh."""
+    try:
+        entry = course_memory.load(course_memory.course_key(runtime.session), unit_id)
+        if entry:
+            counts = course_memory.apply(student, entry)
+            session_log.log_event(runtime.session, "memory_loaded", **counts)
+    except Exception:
+        log.exception("Couldn't load Alina's memory of earlier classes")
+
+
+def _save_memory(runtime: SessionRuntime) -> None:
+    """At the end of a class: Alina's own state, for the next class. Never
+    stops the class from ending."""
+    unit_id = runtime.session.get("unit_id")
+    if runtime.student is None or not config.MEMORY_ENABLED or not unit_id:
+        return
+    try:
+        counts = course_memory.save(course_memory.course_key(runtime.session), unit_id, runtime.student)
+        session_log.log_event(runtime.session, "memory_saved", **counts)
+    except Exception:
+        log.exception("Couldn't save Alina's memory of this class")
 
 
 def _get_runtime(session_id: str) -> SessionRuntime:
@@ -457,6 +485,8 @@ def _publish_question(
         concept = runtime.student.concept_for(question_text)
     if concept is not None:
         fields["concept"] = concept.name
+        if source == "open_doubt" and concept.earlier_class:
+            fields["earlier_class"] = True  # her doubt from an earlier class
     event = session_log.log_event(runtime.session, "question_generated", **fields)
     if audience == "teacher" and (follow_up_of is None or runtime.student is not None):
         # A new doubt of Alina's: the teacher's answer to it will be checked.
@@ -832,12 +862,15 @@ def _open_doubt_question(
         return "", None
     concept.reasked = True  # at most once, whatever happens next
     try:
-        question = question_gen.open_doubt_question(concept.name, concept.doubt_question, concept.doubt, window_text)
+        question = question_gen.open_doubt_question(
+            concept.name, concept.doubt_question, concept.doubt, window_text, earlier_class=concept.earlier_class
+        )
     except question_gen.QuestionUnavailable as exc:
         log.warning("%s", exc)
         question = ""
     session_log.log_event(
-        runtime.session, "open_doubt", concept=concept.name, doubt=concept.doubt, asked=bool(question)
+        runtime.session, "open_doubt", concept=concept.name, doubt=concept.doubt, asked=bool(question),
+        earlier_class=concept.earlier_class,
     )
     return (question, concept) if question else ("", None)
 
@@ -1098,6 +1131,7 @@ def end_session(session_id: str, now: Optional[float] = None) -> Dict[str, Any]:
     if runtime.student is not None:
         # Alina's own picture of the unit at the end (Phase 3 keeps it).
         session_log.log_event(runtime.session, "student_model", **runtime.student.summary())
+        _save_memory(runtime)
     session_log.log_event(runtime.session, "session_end")
     storage.save_session(runtime.session)
     report = session_log.generate_report(runtime.session)
